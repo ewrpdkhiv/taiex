@@ -27,6 +27,8 @@ from taiex_big_drops import (
     find_top_margin_changes,
     patch_missing_trading_days,
     cached_month_fetch,
+    _baseline_stats,
+    _fetch_twse_month,
     rank_latest_day,
     rank_latest_foreign,
     rank_latest_margin,
@@ -169,6 +171,35 @@ class TestPatchMissingTradingDays:
 def _make_df(closes: Sequence[float], lows: Sequence[float] | None = None) -> pd.DataFrame:
     dates = pd.date_range("2020-01-01", periods=len(closes), freq="D")
     return pd.DataFrame({"Date": dates, "Close": closes, "Low": lows or closes})
+
+
+class TestBaselineStats:
+    def test_every_day_from_start(self):
+        # 從第 2 筆起持有 1 天：100→110（+10%）、110→99（-10%）
+        r = _baseline_stats([1.0, 100.0, 110.0, 99.0], 1, start=1)
+        assert r == {"baseline_avg_pct": 0.0, "baseline_median_pct": 0.0, "baseline_win_rate_pct": 50.0}
+
+
+class TestFetchTwseMonthStrict:
+    def test_network_error_raises_only_when_strict(self, monkeypatch):
+        def boom(*args, **kwargs):
+            raise ConnectionError("down")
+
+        monkeypatch.setattr("requests.get", boom)
+        assert _fetch_twse_month(2026, 1).empty
+        with pytest.raises(ConnectionError):
+            _fetch_twse_month(2026, 1, strict=True)
+
+    def test_no_data_does_not_raise_when_strict(self, monkeypatch):
+        class Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"stat": "很抱歉，沒有符合條件的資料!"}
+
+        monkeypatch.setattr("requests.get", lambda *a, **k: Resp())
+        assert _fetch_twse_month(2026, 12, strict=True).empty
 
 
 class TestCachedMonthFetch:

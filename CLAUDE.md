@@ -74,6 +74,8 @@ uv run python taiex_big_drops.py --csv data.csv --threshold 6 --start 2010-01-01
 
 每個函式（`generate_data` / `generate_dca` / `generate_bear`）獨立執行，其中一個失敗不影響其他；最終 `sys.exit(1)` 讓 GitHub Actions 能偵測到錯誤。
 
+近期區間的 TWSE 查詢是嚴格模式（`_fetch_recent_month()`：失敗重試 3 次後拋例外，過去月份查無資料也算失敗，本月查無資料則允許）：失敗時三個函式都不覆寫舊 JSON。`generate_dca` 的 `^TWII` 基準與大跌加碼觸發日使用同一份經 TWSE 修正的指數資料（取代 `cache/dca/^TWII.csv` 的內容）。事件統計（`*_stats`）每個期間另附 `baseline_avg_pct`／`baseline_median_pct`／`baseline_win_rate_pct`（`_baseline_stats()`：與該表同一段期間任意一天買進、持有相同天數），表格以「任意日」小字顯示。
+
 ### 核心分析函式庫：[taiex_big_drops.py](taiex_big_drops.py)
 
 所有分析邏輯的單一來源，`generate_static.py` 與 CLI 共用。

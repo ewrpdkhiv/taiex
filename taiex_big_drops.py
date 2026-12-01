@@ -329,10 +329,11 @@ def _parse_twse_month_payload(payload: dict) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
-def _fetch_twse_month(year: int, month: int) -> pd.DataFrame:
+def _fetch_twse_month(year: int, month: int, strict: bool = False) -> pd.DataFrame:
     """向 TWSE 官方 API 查詢指定年月的加權股價指數日 OHLC 資料。
 
-    網路或格式錯誤時回傳空表、不拋出例外，讓呼叫端可以逐月容錯地補資料。
+    網路或格式錯誤時回傳空表、不拋出例外，讓呼叫端可以逐月容錯地補資料；
+    strict=True 時改為拋出例外。「查無資料」（例如月初尚未有交易日）兩種模式都回傳空表。
     """
     import requests  # pylint: disable=import-outside-toplevel
 
@@ -346,6 +347,8 @@ def _fetch_twse_month(year: int, month: int) -> pd.DataFrame:
         resp.raise_for_status()
         return _parse_twse_month_payload(resp.json())
     except Exception as e:  # noqa: BLE001 - 任何查詢失敗都應該容錯繼續
+        if strict:
+            raise
         print(f"⚠ TWSE {year}-{month:02d} 資料查詢失敗：{e}")
         return pd.DataFrame(columns=["Date", "Open", "High", "Low", "Close"])
 
@@ -1596,6 +1599,17 @@ def find_longest_streaks(df: pd.DataFrame, top_n: int = 10) -> dict[str, list[di
 # ── 大跌後報酬統計 ────────────────────────────────────────────────────────────
 
 
+def _baseline_stats(closes, h: int, start: int = 0) -> dict:
+    """比較基準：從第 start 筆起，任意一天收盤買進、持有 h 個交易日的報酬。"""
+    s = pd.Series(closes, dtype=float).iloc[start:]
+    r = ((s.shift(-h) / s - 1) * 100).dropna()
+    return {
+        "baseline_avg_pct": round(float(r.mean()), 2),
+        "baseline_median_pct": round(float(r.median()), 2),
+        "baseline_win_rate_pct": round(float((r > 0).mean() * 100), 2),
+    }
+
+
 def analyze_post_drop_returns(
     df: pd.DataFrame,
     threshold: float = DEFAULT_THRESHOLD,
@@ -1648,6 +1662,7 @@ def analyze_post_drop_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
+                **_baseline_stats(closes, h, 0),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1714,6 +1729,7 @@ def analyze_post_gain_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
+                **_baseline_stats(closes, h, 0),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1790,6 +1806,7 @@ def analyze_ma_touch_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
+                **_baseline_stats(closes, h, ma_window),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1923,6 +1940,7 @@ def analyze_holiday_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
+                **_baseline_stats(closes, h, holidays[0][1]),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -2071,6 +2089,8 @@ def analyze_post_vix_returns(
     vix_s.index = pd.DatetimeIndex(vix_s.index)
     starts = _vix_episode_starts(dates, vix, threshold, gap_days)
     n = len(d)
+    # 基準與事件取同一段期間：從第一個有 VIX 資料的交易日起算
+    vix_start = next((i for i, day in enumerate(dates) if day >= vix_s.index.min()), 0)
     horizon_stats = []
     for h in horizons:
         events = [
@@ -2091,6 +2111,7 @@ def analyze_post_vix_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
+                **_baseline_stats(closes, h, vix_start),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})

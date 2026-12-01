@@ -3,6 +3,7 @@
 輸出位置：docs/data/
 """
 
+import functools
 import json
 import sys
 import time
@@ -20,6 +21,7 @@ from dca import run_dip_buy_comparison as dca_run_dip_buy_comparison
 from dca import run_yearly as dca_run_yearly
 from price_cache import CACHE_DIR
 from taiex_big_drops import (
+    _fetch_twse_month,
     DRAGON_BOAT_DATES,
     EVENT_SHORT_NAMES,
     KNOWN_EVENTS,
@@ -147,13 +149,36 @@ def _df_to_records(
     return records
 
 
+@functools.cache
+def _fetch_recent_month(year: int, month: int) -> pd.DataFrame:
+    """近期月份的嚴格查詢：失敗就拋例外，寧可保留舊 JSON 也不拿未經 TWSE 核對的 Yahoo 數值寫檔。
+
+    同一次執行內共用結果，讓各 JSON 的大盤數值一致，也避免短時間重複查詢。
+    """
+    for _ in range(2):
+        try:
+            df = _fetch_twse_month(year, month, strict=True)
+            break
+        except Exception:  # noqa: BLE001 - 暫時性錯誤稍後重試
+            time.sleep(5)
+    else:
+        df = _fetch_twse_month(year, month, strict=True)  # 第 3 次失敗就讓例外往外傳
+    now = datetime.now(_TW)
+    # 只有本月可能還沒有任何交易日；過去的月份查無資料一定是異常
+    if df.empty and (year, month) != (now.year, now.month):
+        raise RuntimeError(f"TWSE {year}-{month:02d} 查無資料")
+    return df
+
+
 def _patch_ohlc(df: pd.DataFrame) -> pd.DataFrame:
     """用 TWSE 補 yfinance 缺漏的交易日：1999～2000 補行上班日，近期再以 TWSE 官方值補缺漏並覆蓋（yfinance 常晚一兩天才有最新收盤，最新一天還可能是盤中快照）。"""
     history = cached_month_fetch(CACHE_DIR / "index" / "TWSE_1999_2000.csv")
     df = patch_missing_trading_days(df, fetch_month=history)
     now = datetime.now(_TW)
     recent_start = (now - pd.Timedelta(days=45)).strftime("%Y-%m-01")
-    return patch_missing_trading_days(df, start=recent_start, end=now.strftime("%Y-%m-%d"), overwrite=True)
+    return patch_missing_trading_days(
+        df, start=recent_start, end=now.strftime("%Y-%m-%d"), overwrite=True, fetch_month=_fetch_recent_month,
+    )
 
 
 def generate_data() -> None:
@@ -268,6 +293,9 @@ def generate_data() -> None:
 def generate_dca() -> None:
     print("=== 產生 DCA 回測資料 ===")
     ticker_data = dca_load_all_histories()
+    # 大盤基準改用與首頁相同、經 TWSE 修正的指數資料（指數沒有股息）
+    index_df = _patch_ohlc(load_ohlc_from_yfinance()).dropna(subset=["Close"])
+    ticker_data["^TWII"] = (index_df[["Date", "Close"]].assign(Dividends=0.0), ticker_data["^TWII"][1])
     # 各期間情境：主表（run_all）與大跌加碼比較（run_dip_buy_comparison）共用同一組參數
     scenarios: dict[str, dict] = {
         "10y": {"years": 10},

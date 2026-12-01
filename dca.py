@@ -487,13 +487,14 @@ def run_dip_buy_comparison(
         每檔標的一筆，含 baseline（固定扣款）與 dip_buy（大跌加碼）兩組
         reinvest 績效指標，方便前端並排比較。
     """
-    from taiex_big_drops import calculate_daily_returns, find_big_drops, load_from_yfinance
+    from taiex_big_drops import calculate_daily_returns, find_big_drops
 
     end = force_end if force_end is not None else pd.Timestamp.now().normalize()
     start = force_start if force_start is not None else end - pd.DateOffset(years=years)
     print(f"📅 加碼策略比較：{start.date()} ~ {end.date()}")
 
-    taiex_df = load_from_yfinance(start=(start - pd.DateOffset(days=10)).strftime("%Y-%m-%d"))
+    taiex_hist = ticker_data["^TWII"][0]
+    taiex_df = taiex_hist.loc[taiex_hist["Date"] >= start - pd.DateOffset(days=10), ["Date", "Close"]]
     taiex_df = calculate_daily_returns(taiex_df)
     drops = find_big_drops(taiex_df, threshold=dip_threshold)
     extra_amount = monthly_amount * (dip_multiplier - 1)
