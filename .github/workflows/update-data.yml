@@ -1,4 +1,4 @@
-name: Update data and deploy
+name: Build and deploy
 
 on:
   # 排程改由本機 scripts/local_update.sh 負責（GitHub cron 不穩），
@@ -16,7 +16,7 @@ jobs:
   update:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       issues: write
       pages: write
       id-token: write
@@ -28,58 +28,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Install dependencies
-        run: uv sync
-
-      - name: Generate static data
-        run: uv run python scripts/generate_static.py
-
-      - name: Commit and push
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/data/ cache/
-          git diff --staged --quiet || git commit -m "chore: update static data [skip ci]"
-          # 執行期間 main 可能又有新的 push，先 rebase 再推
-          git pull --rebase
-          git push
-
-      # 以下建置與部署即使資料更新失敗也照跑：產生失敗時不會覆寫舊的 JSON，
-      # 部署的是 repo 裡現有的資料，前端程式的修改不會因為資料來源暫時掛掉而上不了線
+      # 資料由本機 scripts/local_update.sh 產生並 push，這裡只建置與部署 repo 裡現有的資料
       - name: Set up Node
-        if: ${{ !cancelled() }}
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install frontend dependencies
-        if: ${{ !cancelled() }}
         run: npm ci
 
       # npm run build 會先跑 tsc 型別檢查，沒過就不部署
       - name: Build site
         id: build
-        if: ${{ !cancelled() }}
         run: npm run build
 
       - name: Upload Pages artifact
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ steps.build.outcome == 'success' }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
       - name: Deploy to GitHub Pages
         id: deploy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ steps.build.outcome == 'success' }}
         uses: actions/deploy-pages@v4
 
       - name: Notify on failure

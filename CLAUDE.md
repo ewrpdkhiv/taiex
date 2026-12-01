@@ -127,7 +127,7 @@ K 線圖使用 ECharts 5，PNG 匯出使用 html2canvas；兩者從 npm 安裝�
 0 * * * * /home/cjkc/下載/0整理/project_ai/taiex/scripts/local_update.sh >> /tmp/taiex-update.log 2>&1
 ```
 
-workflow 觸發條件：push 到 `main` 與手動 `workflow_dispatch`（已移除 schedule 與 paths-ignore）。workflow 內也會執行 `generate_static.py` 後 auto-commit `docs/data/*.json`，接著 `npm run build`（含 `tsc` 型別檢查）並用 `actions/deploy-pages` 部署 `dist/`（GitHub Pages 的 Source 須設為「GitHub Actions」）。部署必須在同一個 workflow：bot 用 `GITHUB_TOKEN` 推的 commit 不會觸發其他 workflow。建置／部署步驟在資料產生失敗時仍會執行（失敗時不會覆寫舊 JSON），前端修改不會被資料來源暫時故障擋住。可手動從 Actions 頁面觸發（`workflow_dispatch`）。任何步驟失敗時，最後的 `Notify on failure` 步驟會自動建立（或在既有開放中的）GitHub Issue 留言通知，避免失敗被靜靜忽略。
+workflow 觸發條件：push 到 `main` 與手動 `workflow_dispatch`。workflow **不產生資料**，只做 `npm run build`（含 `tsc` 型別檢查）並用 `actions/deploy-pages` 部署 `dist/`（GitHub Pages 的 Source 須設為「GitHub Actions」），部署的是 repo 裡現有的資料。任何步驟失敗時，最後的 `Notify on failure` 步驟會自動建立（或在既有開放中的）GitHub Issue 留言通知，避免失敗被靜靜忽略。
 
 ## 關鍵實作細節
 
