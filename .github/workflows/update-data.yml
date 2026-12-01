@@ -1,20 +1,11 @@
 name: Update data and deploy
 
 on:
-  schedule:
-    # 每小時更新一次（UTC 週一到週五，即台灣時間週一 08:00 ～ 週六 07:59），
-    # 但跳過台灣 09:00～13:30 盤中（UTC 01～05 點，盤中資料不完整）；
-    # 刻意避開整點（GitHub 整點排程負載高，常被延遲或略過）
-    - cron: "17 0,6-23 * * 1-5"
+  # 排程改由本機 scripts/local_update.sh 負責（GitHub cron 不穩），
+  # 本機 push 資料到 main 即觸發這裡建置並部署（bot 用 GITHUB_TOKEN 推的 commit 不會再觸發 workflow）
   workflow_dispatch:
-  # 推送程式碼到 main 後也更新一次，讓前端／產生器的修改立刻反映到資料與網站上；
-  # 只改到資料檔的 push 不觸發（bot 用 GITHUB_TOKEN 推的 commit 本來就不會再觸發 workflow，
-  # 所以部署必須放在同一個 workflow 裡，不能另開一個 on: push 的部署 workflow）
   push:
     branches: [main]
-    paths-ignore:
-      - "docs/data/**"
-      - "cache/**"
 
 # 同時只跑一個更新，避免排程與 push 觸發的兩次執行互相推送衝突
 concurrency:
