@@ -1599,7 +1599,7 @@ def find_longest_streaks(df: pd.DataFrame, top_n: int = 10) -> dict[str, list[di
 def analyze_post_drop_returns(
     df: pd.DataFrame,
     threshold: float = DEFAULT_THRESHOLD,
-    horizons: tuple[int, ...] = (1, 5, 20, 60),
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
 ) -> dict:
     """統計單日跌幅 >= threshold 之後 N 個交易日的報酬與勝率。
 
@@ -1665,7 +1665,7 @@ def analyze_post_drop_returns(
 def analyze_post_gain_returns(
     df: pd.DataFrame,
     threshold: float = DEFAULT_THRESHOLD,
-    horizons: tuple[int, ...] = (1, 5, 20, 60),
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
 ) -> dict:
     """統計單日漲幅 >= threshold 之後 N 個交易日的報酬與勝率。
 
@@ -1731,7 +1731,7 @@ def analyze_post_gain_returns(
 def analyze_ma_touch_returns(
     df: pd.DataFrame,
     ma_window: int,
-    horizons: tuple[int, ...] = (1, 5, 20, 60),
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
 ) -> dict:
     """統計價格由上向下首次跌破 N 日均線之後 M 個交易日的報酬與勝率。
 
@@ -1848,7 +1848,7 @@ DRAGON_BOAT_DATES: tuple[str, ...] = (
 def analyze_holiday_returns(
     df: pd.DataFrame,
     festival_dates: tuple[str, ...],
-    horizons: tuple[int, ...] = (1, 5, 20, 60),
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
 ) -> dict:
     """統計「節日連假前最後一個交易日收盤買進、連假後第 N 個交易日收盤賣出」的報酬與勝率。
 
@@ -2055,7 +2055,7 @@ def analyze_post_vix_returns(
     df: pd.DataFrame,
     vix: dict[str, float],
     threshold: float = 30.0,
-    horizons: tuple[int, ...] = (1, 5, 20, 60),
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
     gap_days: int = 30,
 ) -> dict:
     """統計 VIX 收盤首次站上 threshold 之後 N 個交易日的加權指數報酬與勝率。
