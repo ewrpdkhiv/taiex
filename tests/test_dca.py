@@ -161,6 +161,21 @@ class TestRunYearly:
         assert by_year["2022"]["irr"] < 0
 
 
+@pytest.mark.parametrize(("ex_date", "expected_value"), [
+    # 首次扣款日就是除息日：當天買的股數領不到股息
+    ("2024-01-05", 12_000),
+    # 除息日前已持有 10 股，每股配 10 元，次交易日再投入 100 元
+    ("2024-01-08", 12_100),
+])
+def test_dividend_requires_shares_held_before_ex_date(ex_date, expected_value):
+    dates = pd.bdate_range("2024-01-01", "2024-12-31")
+    hist = pd.DataFrame({"Date": dates, "Close": 100.0, "Dividends": 0.0})
+    hist.loc[hist["Date"] == pd.Timestamp(ex_date), "Dividends"] = 10.0
+    r = run_dca("X", hist, None, monthly_amount=1000, force_start=dates[0], force_end=dates[-1])
+    assert r is not None
+    assert r["reinvest"]["market_value"] == expected_value
+
+
 def test_leveraged_amount_is_divided():
     dates = pd.bdate_range("2024-01-01", "2024-12-31")
     hist = pd.DataFrame({"Date": dates, "Close": 100.0, "Dividends": 0.0})

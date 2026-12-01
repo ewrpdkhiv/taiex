@@ -80,9 +80,6 @@ export interface Horizon<E = PostEvent | HolidayEvent> {
   median_return_pct: number;
   win_rate_pct: number;
   sample_size: number;
-  baseline_avg_pct: number;
-  baseline_median_pct: number;
-  baseline_win_rate_pct: number;
   events?: E[];
 }
 
@@ -274,6 +271,7 @@ export interface DistanceToBear {
   points_to_bear: number;
   pct_to_bear: number;
   is_bear_market: boolean;
+  bear_since?: string | null;
 }
 
 export interface VixSpike {

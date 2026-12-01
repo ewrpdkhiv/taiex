@@ -74,7 +74,7 @@ uv run python taiex_big_drops.py --csv data.csv --threshold 6 --start 2010-01-01
 
 每個函式（`generate_data` / `generate_dca` / `generate_bear`）獨立執行，其中一個失敗不影響其他；最終 `sys.exit(1)` 讓 GitHub Actions 能偵測到錯誤。
 
-近期區間的 TWSE 查詢是嚴格模式（`_fetch_recent_month()`：失敗重試 3 次後拋例外，過去月份查無資料也算失敗，本月查無資料則允許）：失敗時三個函式都不覆寫舊 JSON。`generate_dca` 的 `^TWII` 基準與大跌加碼觸發日使用同一份經 TWSE 修正的指數資料（取代 `cache/dca/^TWII.csv` 的內容）。事件統計（`*_stats`）每個期間另附 `baseline_avg_pct`／`baseline_median_pct`／`baseline_win_rate_pct`（`_baseline_stats()`：與該表同一段期間任意一天買進、持有相同天數），表格以「任意日」小字顯示。
+近期區間的 TWSE 查詢是嚴格模式（`_fetch_recent_month()`：失敗重試 3 次後拋例外，過去月份查無資料也算失敗，本月查無資料則允許）：失敗時三個函式都不覆寫舊 JSON。`generate_dca` 的 `^TWII` 基準與大跌加碼觸發日使用同一份經 TWSE 修正的指數資料（取代 `cache/dca/^TWII.csv` 的內容）。
 
 ### 核心分析函式庫：[taiex_big_drops.py](taiex_big_drops.py)
 
@@ -127,6 +127,7 @@ K 線圖使用 ECharts 5，PNG 匯出使用 html2canvas；兩者從 npm 安裝�
 
 - **民國年解析**：CSV 日期年份 < 200 時自動加 1911（`_parse_roc_or_ad_date()`）
 - **TWSE 歷史補齊快取**：1999～2000 的證交所月資料由 `cached_month_fetch()` 快取於 `cache/index/TWSE_1999_2000.csv`（查詢失敗的月份不寫入，下次再查；要重抓就刪掉檔案）；近期區間每次都重新查詢。「🩹 補齊」訊息每次仍會出現，因為合併是在記憶體中進行
+- **DCA 股價快取的分割偵測**：Yahoo 遇到分割／配股會回溯調整整段歷史。增量更新時若重疊日期收盤價比值的中位數偏離超過 0.5%（`_price_basis_changed()`），`_load_ticker_history()` 會改抓全部歷史覆寫快取；重抓失敗或不完整時沿用舊快取。已經混到兩種基準的快取偵測不到，要刪掉檔案重抓
 - **KNOWN_EVENTS**：`dict[str, str]` 儲存歷史重大事件說明（鍵為 `YYYY-MM-DD`），`generate_static.py` 的 `_df_to_records()` 自動標注
 - **K 線事件帶**：`docs/src/kline-events.ts`（兩頁共用）的 `addEventBand()` 在 K 線區與 VIX 區之間加一條事件帶（會改寫 option 的 grid 版面），短名稱色塊最多 3 排，依「點開的那天 > 當日漲跌幅」排位，放不下的只畫小圓點；K 線區只留淡虛線對位；縮放／拖動時由 `layoutEventLabels()` 重新排版
 - **空頭演算法**：從 `search_from` 向前滾動高點，跌幅 ≥ threshold 確認空頭後找低點與恢復日；每輪從低點之後繼續以捕捉次級空頭

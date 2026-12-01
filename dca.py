@@ -204,33 +204,50 @@ def _load_ticker_history(ticker: str) -> tuple[pd.DataFrame, float | None]:
     """回傳 (完整歷史 DataFrame[Date, Close, Dividends], market_cap)。
 
     歷史資料快取在 cache/dca/<ticker>.csv：無快取時抓全部可取得歷史，
-    有快取則只抓「快取最後日期 - OVERLAP_DAYS」之後的增量資料並合併回快取。
+    有快取則只抓「快取最後日期 - OVERLAP_DAYS」之後的增量資料並合併回快取；
+    若重疊日期的收盤價對不上（分割／配股後 Yahoo 回溯調整），改抓全部歷史覆寫快取。
     """
-    from price_cache import CACHE_DIR, OVERLAP_DAYS, _merge_frames, read_cache, write_cache
+    from price_cache import CACHE_DIR, OVERLAP_DAYS, _merge_frames, _price_basis_changed, read_cache, write_cache
 
     cache_path = CACHE_DIR / "dca" / f"{ticker}.csv"
     cached = read_cache(cache_path)
     stock = yf.Ticker(ticker)
 
-    try:
-        if cached is None:
-            hist = stock.history(period="max", auto_adjust=False)
-        else:
-            fetch_start = (cached["Date"].max() - pd.Timedelta(days=OVERLAP_DAYS)).strftime("%Y-%m-%d")
-            hist = stock.history(start=fetch_start, auto_adjust=False)
-    except Exception as exc:
-        print(f"❌ 下載 {ticker} 失敗：{exc}")
-        hist = pd.DataFrame()
-
-    if not hist.empty:
+    def download(**kwargs) -> pd.DataFrame:
+        try:
+            hist = stock.history(auto_adjust=False, **kwargs)
+        except Exception as exc:
+            print(f"❌ 下載 {ticker} 失敗：{exc}")
+            hist = pd.DataFrame()
+        if hist.empty:
+            return pd.DataFrame(columns=["Date", "Close", "Dividends"])
         if isinstance(hist.index, pd.DatetimeIndex) and hist.index.tz is not None:
             hist.index = hist.index.tz_localize(None)
         if "Dividends" not in hist.columns:
             hist["Dividends"] = 0.0
         fresh = hist[["Close", "Dividends"]].copy()
         fresh.index.name = "Date"
-        fresh = fresh.reset_index()
-        combined = _merge_frames(cached, fresh)
+        return fresh.reset_index()
+
+    if cached is None:
+        fresh = download(period="max")
+    else:
+        fetch_start = (cached["Date"].max() - pd.Timedelta(days=OVERLAP_DAYS)).strftime("%Y-%m-%d")
+        fresh = download(start=fetch_start)
+
+    base = cached
+    if cached is not None and not fresh.empty and _price_basis_changed(cached, fresh):
+        print(f"♻  {ticker} 收盤價基準已改變（分割／配股），重抓全部歷史")
+        full = download(period="max")
+        # 重抓失敗或只回傳部分歷史時沿用舊快取：寧可晚更新，也不混用兩種基準或弄丟資料
+        if not full.empty and full["Date"].min() <= cached["Date"].min() + pd.Timedelta(days=OVERLAP_DAYS):
+            base, fresh = None, full
+        else:
+            print(f"⚠ {ticker} 重抓不完整，本次沿用舊快取")
+            fresh = fresh.iloc[0:0]
+
+    if not fresh.empty:
+        combined = _merge_frames(base, fresh)
         write_cache(cache_path, combined)
     else:
         combined = cached if cached is not None else pd.DataFrame(columns=["Date", "Close", "Dividends"])
@@ -333,7 +350,12 @@ def run_dca(
         if date > last_date:
             break
 
-        # ① 股息次日：小數股買入，全額投入
+        # ① 除息：只有除息日之前就持有的股數能領股息，必須排在當天任何買入之前
+        if date in divs.index and date in div_next_map:
+            nxt = div_next_map[date]
+            pending_re[nxt] = pending_re.get(nxt, 0.0) + shares * float(divs[date])
+
+        # ② 股息次交易日：小數股買入，全額投入
         if date in pending_re:
             if date in close.index:
                 price = float(close[date])
@@ -344,7 +366,7 @@ def run_dca(
                         share_events.append((date, qty))
             pending_re.pop(date)
 
-        # ② 定期定額買入（小數股，全額投入）
+        # ③ 定期定額買入（小數股，全額投入）
         if date in buy_events:
             if date in close.index:
                 price = float(close[date])
@@ -359,15 +381,6 @@ def run_dca(
                         buy_history.append((date, -actual_cost))
                         if actual_start is None:
                             actual_start = date
-
-        # ③ 除息：次交易日整股買入
-        if date in divs.index:
-            div_per_share = float(divs[date])
-            if pd.isna(div_per_share) or div_per_share <= 0:
-                continue
-            if date in div_next_map:
-                nxt = div_next_map[date]
-                pending_re[nxt] = pending_re.get(nxt, 0.0) + shares * div_per_share
 
     if invested <= 0 or actual_start is None:
         return None

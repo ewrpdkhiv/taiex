@@ -1599,17 +1599,6 @@ def find_longest_streaks(df: pd.DataFrame, top_n: int = 10) -> dict[str, list[di
 # ── 大跌後報酬統計 ────────────────────────────────────────────────────────────
 
 
-def _baseline_stats(closes, h: int, start: int = 0) -> dict:
-    """比較基準：從第 start 筆起，任意一天收盤買進、持有 h 個交易日的報酬。"""
-    s = pd.Series(closes, dtype=float).iloc[start:]
-    r = ((s.shift(-h) / s - 1) * 100).dropna()
-    return {
-        "baseline_avg_pct": round(float(r.mean()), 2),
-        "baseline_median_pct": round(float(r.median()), 2),
-        "baseline_win_rate_pct": round(float((r > 0).mean() * 100), 2),
-    }
-
-
 def analyze_post_drop_returns(
     df: pd.DataFrame,
     threshold: float = DEFAULT_THRESHOLD,
@@ -1662,7 +1651,6 @@ def analyze_post_drop_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
-                **_baseline_stats(closes, h, 0),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1729,7 +1717,6 @@ def analyze_post_gain_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
-                **_baseline_stats(closes, h, 0),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1806,7 +1793,6 @@ def analyze_ma_touch_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
-                **_baseline_stats(closes, h, ma_window),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1940,7 +1926,6 @@ def analyze_holiday_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
-                **_baseline_stats(closes, h, holidays[0][1]),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})
@@ -1959,9 +1944,9 @@ def analyze_bear_market_distance(df: pd.DataFrame, threshold: float = 0.20) -> d
 
     預設以收盤價認定（網站只傳 Date、Close）：以最新收盤為基準，高點取至今的歷史
     最高收盤（含當天），門檻價 = 高點 * (1 - threshold)。df 若含 High／Low 欄位，
-    則與 find_bear_markets() 一樣改以盤中最高／最低價認定。若目前已跌破門檻，
-    points_to_bear／pct_to_bear 會被限制在 0（不會是負值），改由 is_bear_market
-    標示已進入熊市。
+    則與 find_bear_markets() 一樣改以盤中最高／最低價認定。只要高點之後曾跌到
+    門檻，在站回高點（出現新的歷史高點）之前都算熊市，即使目前已反彈回門檻之上；
+    此時 points_to_bear／pct_to_bear 為 0，bear_since 為首次跌到門檻的日期。
 
     Args:
         df: 含 Date、Close（可選 High、Low）欄位的 DataFrame。
@@ -1971,7 +1956,8 @@ def analyze_bear_market_distance(df: pd.DataFrame, threshold: float = 0.20) -> d
         {"as_of_date": str, "current_close": float, "current_low": float,
          "peak_date": str, "peak_value": float, "current_drawdown_pct": float,
          "bear_threshold_pct": float, "bear_threshold_value": float,
-         "points_to_bear": float, "pct_to_bear": float, "is_bear_market": bool}
+         "points_to_bear": float, "pct_to_bear": float, "is_bear_market": bool,
+         "bear_since": str | None}
     """
     d = df.sort_values("Date").reset_index(drop=True)
     close = d["Close"].astype(float)
@@ -1988,10 +1974,14 @@ def analyze_bear_market_distance(df: pd.DataFrame, threshold: float = 0.20) -> d
 
     threshold_value = peak_value * (1 - threshold)
     current_drawdown_pct = (latest_low - peak_value) / peak_value * 100
-    is_bear_market = current_drawdown_pct <= -threshold * 100
+    # peak 是最後一次出現的歷史高點，所以之後的資料必然還沒站回去
+    after_peak = low.iloc[peak_idx + 1:]
+    breaches = after_peak[(after_peak - peak_value) / peak_value <= -threshold]
+    is_bear_market = not breaches.empty
+    bear_since = pd.Timestamp(d["Date"].iloc[breaches.index[0]]).strftime("%Y-%m-%d") if is_bear_market else None
 
-    points_to_bear = max(0.0, latest_low - threshold_value)
-    pct_to_bear = max(0.0, (latest_low - threshold_value) / latest_low * 100)
+    points_to_bear = 0.0 if is_bear_market else max(0.0, latest_low - threshold_value)
+    pct_to_bear = points_to_bear / latest_low * 100
 
     return {
         "as_of_date": latest_date.strftime("%Y-%m-%d"),
@@ -2004,7 +1994,8 @@ def analyze_bear_market_distance(df: pd.DataFrame, threshold: float = 0.20) -> d
         "bear_threshold_value": round(threshold_value, 2),
         "points_to_bear": round(points_to_bear, 2),
         "pct_to_bear": round(pct_to_bear, 2),
-        "is_bear_market": bool(is_bear_market),
+        "is_bear_market": is_bear_market,
+        "bear_since": bear_since,
     }
 
 
@@ -2089,8 +2080,6 @@ def analyze_post_vix_returns(
     vix_s.index = pd.DatetimeIndex(vix_s.index)
     starts = _vix_episode_starts(dates, vix, threshold, gap_days)
     n = len(d)
-    # 基準與事件取同一段期間：從第一個有 VIX 資料的交易日起算
-    vix_start = next((i for i, day in enumerate(dates) if day >= vix_s.index.min()), 0)
     horizon_stats = []
     for h in horizons:
         events = [
@@ -2111,7 +2100,6 @@ def analyze_post_vix_returns(
                 "win_rate_pct": round(float((s > 0).mean() * 100), 2),
                 "sample_size": len(events),
                 "events": events,
-                **_baseline_stats(closes, h, vix_start),
             })
         else:
             horizon_stats.append({"days": h, "sample_size": 0})

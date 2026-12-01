@@ -382,11 +382,6 @@ const STATS_PANELS: Record<string, StatsPanel> = {
   },
 };
 
-/* 比較基準：同一段期間任意一天買進、持有相同天數 */
-function baselineNote(v: number | undefined, digits: number) {
-  return v == null ? "" : `<small class="baseline">任意日 ${v.toFixed(digits)}%</small>`;
-}
-
 function renderStatsPanel(panelKey: string, stats: Stats | undefined) {
   const cfg = STATS_PANELS[panelKey];
   const tbody = byId(cfg.tbodyId);
@@ -407,9 +402,9 @@ function renderStatsPanel(panelKey: string, stats: Stats | undefined) {
       const cls = h.avg_return_pct >= 0 ? "gain" : "drop";
       return `<tr class="clickable-horizon" data-panel="${panelKey}" data-days="${h.days}">
         <td class="left date">${h.days} 日</td>
-        <td class="${cls}">${h.avg_return_pct.toFixed(2)}%${baselineNote(h.baseline_avg_pct, 2)}</td>
-        <td class="pct">${h.median_return_pct.toFixed(2)}%${baselineNote(h.baseline_median_pct, 2)}</td>
-        <td class="pct">${h.win_rate_pct.toFixed(1)}%${baselineNote(h.baseline_win_rate_pct, 1)}</td>
+        <td class="${cls}">${h.avg_return_pct.toFixed(2)}%</td>
+        <td class="pct">${h.median_return_pct.toFixed(2)}%</td>
+        <td class="pct">${h.win_rate_pct.toFixed(1)}%</td>
         <td class="pct">${h.sample_size}</td>
       </tr>`;
     })
@@ -422,6 +417,8 @@ document.addEventListener("click", (e) => {
   const tr = (e.target as Element).closest<HTMLElement>("tr.clickable-horizon");
   if (!tr) return;
   const panelKey = tr.dataset.panel!;
+  // 再點一次展開中的列就收合
+  if (_activeStatsRow[panelKey] === tr) return closeStatsDetail(panelKey);
   const days = Number(tr.dataset.days);
   _activeStatsRow[panelKey]?.classList.remove("active");
   _activeStatsRow[panelKey] = tr;

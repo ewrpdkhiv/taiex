@@ -31,6 +31,16 @@ def _merge_frames(cached: pd.DataFrame | None, fresh: pd.DataFrame) -> pd.DataFr
     )
 
 
+def _price_basis_changed(cached: pd.DataFrame, fresh: pd.DataFrame, tolerance: float = 0.005) -> bool:
+    """重疊日期的收盤價比值（中位數）偏離超過 tolerance，代表來源已回溯調整整段歷史（分割／配股）。
+
+    取中位數是為了不讓單一天的盤中快照誤判。沒有重疊日期時回傳 False。
+    """
+    both = cached[["Date", "Close"]].merge(fresh[["Date", "Close"]], on="Date", suffixes=("_old", "_new"))
+    deviation = (both["Close_old"] / both["Close_new"] - 1).abs().dropna()
+    return bool(not deviation.empty and deviation.median() > tolerance)
+
+
 def read_cache(path: Path) -> pd.DataFrame | None:
     if not path.exists():
         return None

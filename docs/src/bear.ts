@@ -114,7 +114,7 @@ function renderDistance(d: DistanceToBear | null | undefined) {
   }
 
   badge.textContent = d.is_bear_market
-    ? "🐻 已進入熊市"
+    ? `🐻 熊市中（${d.bear_since ?? "—"} 起）`
     : `距門檻 ${d.pct_to_bear.toFixed(2)}%`;
 
   body.innerHTML = `
@@ -135,14 +135,25 @@ function renderDistance(d: DistanceToBear | null | undefined) {
         <div class="stat-label">熊市門檻（${d.bear_threshold_pct.toFixed(0)}%）</div>
         <div class="stat-value">${fmtNum(d.bear_threshold_value)}</div>
       </div>
+      ${
+        d.is_bear_market
+          ? `<div class="stat-tile">
+        <div class="stat-label">回到高點還差（點）</div>
+        <div class="stat-value">${fmtNum(d.peak_value - d.current_close)}</div>
+      </div>
       <div class="stat-tile">
+        <div class="stat-label">回到高點還需上漲</div>
+        <div class="stat-value">${((d.peak_value / d.current_close - 1) * 100).toFixed(2)}%</div>
+      </div>`
+          : `<div class="stat-tile">
         <div class="stat-label">距門檻還差點數</div>
-        <div class="stat-value">${d.is_bear_market ? "已跌破" : fmtNum(d.points_to_bear) + " 點"}</div>
+        <div class="stat-value">${fmtNum(d.points_to_bear)} 點</div>
       </div>
       <div class="stat-tile">
         <div class="stat-label">距門檻還差百分比</div>
-        <div class="stat-value">${d.is_bear_market ? "已跌破" : d.pct_to_bear.toFixed(2) + "%"}</div>
-      </div>
+        <div class="stat-value">${d.pct_to_bear.toFixed(2)}%</div>
+      </div>`
+      }
     </div>
   `;
 }

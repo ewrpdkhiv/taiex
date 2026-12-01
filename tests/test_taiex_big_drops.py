@@ -27,7 +27,6 @@ from taiex_big_drops import (
     find_top_margin_changes,
     patch_missing_trading_days,
     cached_month_fetch,
-    _baseline_stats,
     _fetch_twse_month,
     rank_latest_day,
     rank_latest_foreign,
@@ -171,13 +170,6 @@ class TestPatchMissingTradingDays:
 def _make_df(closes: Sequence[float], lows: Sequence[float] | None = None) -> pd.DataFrame:
     dates = pd.date_range("2020-01-01", periods=len(closes), freq="D")
     return pd.DataFrame({"Date": dates, "Close": closes, "Low": lows or closes})
-
-
-class TestBaselineStats:
-    def test_every_day_from_start(self):
-        # 從第 2 筆起持有 1 天：100→110（+10%）、110→99（-10%）
-        r = _baseline_stats([1.0, 100.0, 110.0, 99.0], 1, start=1)
-        assert r == {"baseline_avg_pct": 0.0, "baseline_median_pct": 0.0, "baseline_win_rate_pct": 50.0}
 
 
 class TestFetchTwseMonthStrict:
@@ -533,6 +525,23 @@ class TestAnalyzeBearMarketDistance:
         assert result["is_bear_market"] is True
         assert result["points_to_bear"] == 0
         assert result["pct_to_bear"] == 0
+
+    def test_rebound_above_threshold_is_still_bear_market(self):
+        df = _make_df([100, 120, 90, 85, 110])
+        result = analyze_bear_market_distance(df, threshold=0.20)
+
+        assert result["current_drawdown_pct"] == pytest.approx(-8.33, abs=0.01)
+        assert result["is_bear_market"] is True
+        assert result["bear_since"] == "2020-01-03"
+        assert result["points_to_bear"] == 0
+        assert result["pct_to_bear"] == 0
+
+    def test_new_high_ends_bear_market(self):
+        df = _make_df([100, 120, 90, 120])
+        result = analyze_bear_market_distance(df, threshold=0.20)
+
+        assert result["is_bear_market"] is False
+        assert result["bear_since"] is None
 
     def test_not_yet_bear_market(self):
         df = _make_df([100, 120, 110])
