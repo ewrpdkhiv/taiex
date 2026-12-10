@@ -23,7 +23,7 @@ jobs:
     # GitHub Pages 的 Source 須設為「GitHub Actions」（Settings → Pages）
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url }}
 
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +52,17 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deploy
         if: ${{ steps.build.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      # GitHub 端偶發錯誤（找不到剛上傳的 artifact、Deployment failed）：等一下再試一次
+      - name: Wait before retry
+        if: ${{ steps.deploy.outcome == 'failure' }}
+        run: sleep 30
+
+      - name: Retry deploy
+        id: retry
+        if: ${{ steps.deploy.outcome == 'failure' }}
         uses: actions/deploy-pages@v4
 
       - name: Notify on failure

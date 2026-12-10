@@ -189,6 +189,7 @@
         font-family: var(--font-mono);
         font-weight: 500;
         color: var(--ink-2);
+        white-space: nowrap;
       }
       .today-value {
         margin: 6px 0 10px;
@@ -249,6 +250,17 @@
       }
       #today-leveraged .lev-detail table {
         width: 100%;
+      }
+      .today-block table.samelevel td,
+      .today-block table.samelevel th {
+        width: auto;
+        font-family: var(--font-mono);
+        white-space: nowrap;
+        /* 四張並排時卡片內寬只有約 220px，三欄要收窄左右內距 */
+        padding: 4px 3px;
+      }
+      .today-block table.samelevel {
+        margin-bottom: 8px;
       }
       .today-note {
         font-size: 0.8rem;
@@ -1278,6 +1290,100 @@
                   </tr>
                 </thead>
                 <tbody id="t-dragon-boat-detail"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2>Fed 升息前買進表現統計</h2>
+            <span class="badge" id="fed-hike-badge">Fed 升息</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="left">買進後第幾個交易日賣出</th>
+                  <th>平均報酬</th>
+                  <th>中位數報酬</th>
+                  <th>勝率</th>
+                  <th>樣本數</th>
+                </tr>
+              </thead>
+              <tbody id="t-fed-hike-stats">
+                <tr>
+                  <td colspan="5" class="loading">載入中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="fed-hike-detail">
+            <div class="chart-panel-header">
+              <span class="chart-info" id="fed-hike-detail-info">—</span>
+              <button class="close-btn" onclick="closeStatsDetail('fed-hike')">
+                ✕ 關閉
+              </button>
+            </div>
+            <div class="table-wrap" id="fed-hike-detail-body">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="left">決議日（美東）</th>
+                    <th>調整幅度</th>
+                    <th>報酬</th>
+                  </tr>
+                </thead>
+                <tbody id="t-fed-hike-detail"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2>Fed 降息前買進表現統計</h2>
+            <span class="badge" id="fed-cut-badge">Fed 降息</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="left">買進後第幾個交易日賣出</th>
+                  <th>平均報酬</th>
+                  <th>中位數報酬</th>
+                  <th>勝率</th>
+                  <th>樣本數</th>
+                </tr>
+              </thead>
+              <tbody id="t-fed-cut-stats">
+                <tr>
+                  <td colspan="5" class="loading">載入中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="fed-cut-detail">
+            <div class="chart-panel-header">
+              <span class="chart-info" id="fed-cut-detail-info">—</span>
+              <button class="close-btn" onclick="closeStatsDetail('fed-cut')">
+                ✕ 關閉
+              </button>
+            </div>
+            <div class="table-wrap" id="fed-cut-detail-body">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="left">決議日（美東）</th>
+                    <th>調整幅度</th>
+                    <th>報酬</th>
+                  </tr>
+                </thead>
+                <tbody id="t-fed-cut-detail"></tbody>
               </table>
             </div>
           </div>

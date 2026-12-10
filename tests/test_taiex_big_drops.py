@@ -15,6 +15,7 @@ from taiex_big_drops import (
     analyze_bear_market_distance,
     analyze_post_vix_returns,
     analyze_vix_spikes,
+    analyze_fed_returns,
     analyze_holiday_returns,
     analyze_ma_touch_returns,
     analyze_post_drop_returns,
@@ -1098,6 +1099,16 @@ class TestSameLevelAllTimeHigh:
         r = index_same_level(df)
         assert r and r["count"] == 0 and r["all_time_high"] is True
 
+    def test_etf_close_on_matched_day(self):
+        from taiex_big_drops import index_same_level
+
+        df = pd.DataFrame({"Date": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03"]),
+                           "Close": [100.0, 100.5, 100.0]})
+        etf = pd.DataFrame({"Date": pd.to_datetime(["2020-01-02"]), "Close": [12.345]})
+        r = index_same_level(df, etf)
+        assert r and r["latest"]["etf_close"] == 12.35 and r["earliest"]["etf_close"] is None
+        assert r["etf_close"] is None  # 最新一天查無 ETF 價格
+
 
 def test_index_monthly():
     df = pd.DataFrame({
@@ -1115,3 +1126,34 @@ def test_patch_overwrite_replaces_bad_close():
     official = pd.DataFrame({"Date": pd.to_datetime(["2026-11-25"]), "Open": [1.0], "High": [1.0], "Low": [1.0], "Close": [38195.43]})
     out = patch_missing_trading_days(df, "2026-11-01", "2026-11-30", fetch_month=lambda y, m: official, overwrite=True)
     assert out["Close"].tolist() == [40122.35, 38195.43]
+
+
+# ── analyze_fed_returns ─────────────────────────────────────────────────
+
+
+class TestAnalyzeFedReturns:
+    def _make_df(self):
+        # 2020-03-15（週日）降息：買進日應取前一個交易日 3/13
+        dates = pd.to_datetime(["2020-03-12", "2020-03-13", "2020-03-16", "2020-03-17"])
+        return pd.DataFrame({"Date": dates, "Close": [100, 100, 90, 110]})
+
+    def test_buy_on_last_trading_day_on_or_before_decision(self):
+        result = analyze_fed_returns(
+            self._make_df(), "cut", (("2020-03-15", -100),), horizons=(1, 2)
+        )
+        assert result["sample_size"] == 1
+        h1, h2 = result["horizons"]
+        assert h1["events"] == [{
+            "date": "2020-03-15", "change_bp": -100,
+            "buy_date": "2020-03-13", "return_pct": pytest.approx(-10.0),
+        }]
+        assert h2["events"][0]["return_pct"] == pytest.approx(10.0)
+
+    def test_direction_filters_and_skips_before_data_start(self):
+        changes = (("2019-01-01", 25), ("2020-03-15", -100))
+        assert analyze_fed_returns(self._make_df(), "hike", changes, (1,))["sample_size"] == 0
+        assert analyze_fed_returns(self._make_df(), "cut", changes, (1,))["sample_size"] == 1
+
+    def test_horizon_beyond_data_has_no_sample(self):
+        result = analyze_fed_returns(self._make_df(), "cut", (("2020-03-15", -100),), (5,))
+        assert result["horizons"][0] == {"days": 5, "sample_size": 0}

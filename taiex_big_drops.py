@@ -946,9 +946,10 @@ def nsf_episodes(df: pd.DataFrame) -> list[dict]:
 SAME_LEVEL_TOLERANCE = 0.01  # 收盤相差 ±1% 以內算同一點位
 
 
-def index_same_level(df: pd.DataFrame) -> dict | None:
+def index_same_level(df: pd.DataFrame, etf: pd.DataFrame | None = None) -> dict | None:
     """最新收盤點位，在歷史上「收盤在 ±1% 以內」的最近一天與最早一天（不含最新一天），附當天收盤。
 
+    etf（含 Date、Close，這裡傳 00631L）有給時，最新一天與 latest/earliest 另附當天的 etf_close（查無該日為 None）。
     count 為符合的歷史交易日數；從未出現過時 latest/earliest 為 None；all_time_high 表示最新收盤是否為歷史新高
     （count 為 0 不代表新高：指數也可能跳空越過這個點位）。
     """
@@ -959,10 +960,18 @@ def index_same_level(df: pd.DataFrame) -> dict | None:
     close = float(last["Close"])
     hit = d.iloc[:-1]
     hit = hit[(hit["Close"] / close - 1).abs() <= SAME_LEVEL_TOLERANCE]
-    fmt = lambda r: {"date": pd.Timestamp(r["Date"]).strftime("%Y-%m-%d"), "close": round(float(r["Close"]), 2)}  # noqa: E731
+    etf_closes = {} if etf is None else {
+        pd.Timestamp(t).strftime("%Y-%m-%d"): round(float(c), 2) for t, c in zip(etf["Date"], etf["Close"]) if pd.notna(c)
+    }
+
+    def fmt(r) -> dict:
+        day = pd.Timestamp(r["Date"]).strftime("%Y-%m-%d")
+        return {"date": day, "close": round(float(r["Close"]), 2), "etf_close": etf_closes.get(day)}
+
     return {
         "date": pd.Timestamp(last["Date"]).strftime("%Y-%m-%d"),
         "close": round(close, 2),
+        "etf_close": etf_closes.get(pd.Timestamp(last["Date"]).strftime("%Y-%m-%d")),
         "count": len(hit),
         "all_time_high": bool(close >= float(d.iloc[:-1]["Close"].max())) if len(d) > 1 else True,
         "latest": fmt(hit.iloc[-1]) if len(hit) else None,
@@ -1934,6 +1943,113 @@ def analyze_holiday_returns(
         "sample_size": len(holidays),
         "horizons": horizon_stats,
     }
+
+
+# ── Fed 升息／降息前買進 ──────────────────────────────────────────────────────
+
+# FOMC 調整聯邦基金利率目標的決議日（美東日期，含臨時會議）與幅度（bp，升息為正、降息為負）。
+# 手動維護：新增決議時加在最後；資料自 1998 年起（台股資料最早 1997-07）。
+# 已用 FRED（DFEDTAR／DFEDTARU／DFEDTARL）逐筆核對至 2026-12-05：2008-12 起 FRED 為生效日（決議日隔天）。
+# 2008-12-16 降至 0～0.25%（從 1%），-75 為區間上限的變動。
+FED_RATE_CHANGES: tuple[tuple[str, int], ...] = (
+    ("1998-09-29", -25), ("1998-10-15", -25), ("1998-11-17", -25),
+    ("1999-06-30", 25), ("1999-08-24", 25), ("1999-11-16", 25),
+    ("2000-02-02", 25), ("2000-03-21", 25), ("2000-05-16", 50),
+    ("2001-01-03", -50), ("2001-01-31", -50), ("2001-03-20", -50), ("2001-04-18", -50),
+    ("2001-05-15", -50), ("2001-06-27", -25), ("2001-08-21", -25), ("2001-09-17", -50),
+    ("2001-10-02", -50), ("2001-11-06", -50), ("2001-12-11", -25),
+    ("2002-11-06", -50), ("2003-06-25", -25),
+    ("2004-06-30", 25), ("2004-08-10", 25), ("2004-09-21", 25), ("2004-11-10", 25),
+    ("2004-12-14", 25),
+    ("2005-02-02", 25), ("2005-03-22", 25), ("2005-05-03", 25), ("2005-06-30", 25),
+    ("2005-08-09", 25), ("2005-09-20", 25), ("2005-11-01", 25), ("2005-12-13", 25),
+    ("2006-01-31", 25), ("2006-03-28", 25), ("2006-05-10", 25), ("2006-06-29", 25),
+    ("2007-09-18", -50), ("2007-10-31", -25), ("2007-12-11", -25),
+    ("2008-01-22", -75), ("2008-01-30", -50), ("2008-03-18", -75), ("2008-04-30", -25),
+    ("2008-10-08", -50), ("2008-10-29", -50), ("2008-12-16", -75),
+    ("2015-12-16", 25), ("2016-12-14", 25),
+    ("2017-03-15", 25), ("2017-06-14", 25), ("2017-12-13", 25),
+    ("2018-03-21", 25), ("2018-06-13", 25), ("2018-09-26", 25), ("2018-12-19", 25),
+    ("2019-07-31", -25), ("2019-09-18", -25), ("2019-10-30", -25),
+    ("2020-03-03", -50), ("2020-03-15", -100),
+    ("2022-03-16", 25), ("2022-05-04", 50), ("2022-06-15", 75), ("2022-07-27", 75),
+    ("2022-09-21", 75), ("2022-11-02", 75), ("2022-12-14", 50),
+    ("2023-02-01", 25), ("2023-03-22", 25), ("2023-05-03", 25), ("2023-07-26", 25),
+    ("2024-09-18", -50), ("2024-11-07", -25), ("2024-12-18", -25),
+    ("2025-09-17", -25), ("2025-10-29", -25), ("2025-12-10", -25),
+    ("2026-09-16", 25),
+)
+
+
+def analyze_fed_returns(
+    df: pd.DataFrame,
+    direction: str,
+    changes: tuple[tuple[str, int], ...] = FED_RATE_CHANGES,
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
+) -> dict:
+    """統計 Fed 升息／降息「決議日前買進」之後第 N 個交易日的報酬與勝率。
+
+    買進日 = 決議日（美東日期）當天或之前最後一個台股交易日的收盤。美東公布決議
+    時台股早已收盤（週日或台股休市的決議日則取前一個交易日），所以這是真正的
+    「公布前買進」；賣出日為買進日後第 N 個交易日收盤。
+
+    Args:
+        df: 含 Date、Close 欄位的 DataFrame。
+        direction: "hike"（升息）或 "cut"（降息）。
+        changes: (決議日, 調整幅度 bp) 列表，升息為正、降息為負。
+        horizons: 買進後第幾個交易日賣出。
+
+    Returns:
+        {"sample_size": int, "horizons": [
+            {"days": int, "avg_return_pct": float, "median_return_pct": float,
+             "win_rate_pct": float, "sample_size": int,
+             "events": [{"date": str, "change_bp": int, "buy_date": str,
+                         "return_pct": float}, ...]}
+            | {"days": int, "sample_size": 0}
+        ]}
+    """
+    if direction not in ("hike", "cut"):
+        raise ValueError(f"direction 須為 'hike' 或 'cut'：{direction!r}")
+    d = df.dropna(subset=["Close"]).sort_values("Date").reset_index(drop=True)
+    dates = pd.to_datetime(d["Date"])
+    closes = d["Close"].to_numpy()
+    n = len(d)
+
+    picked: list[tuple[str, int, int]] = []  # (決議日, bp, 買進索引)
+    for s, bp in changes:
+        if (bp > 0) != (direction == "hike"):
+            continue
+        before = dates.index[dates <= pd.Timestamp(s)]
+        if before.empty:  # 資料起點之前的決議
+            continue
+        picked.append((s, bp, int(before[-1])))
+
+    horizon_stats = []
+    for h in horizons:
+        events = [
+            {
+                "date": s,
+                "change_bp": bp,
+                "buy_date": dates[buy_i].strftime("%Y-%m-%d"),
+                "return_pct": round(float((closes[buy_i + h] - closes[buy_i]) / closes[buy_i] * 100), 2),
+            }
+            for s, bp, buy_i in picked
+            if buy_i + h < n
+        ]
+        if events:
+            s_ret = pd.Series([e["return_pct"] for e in events])
+            horizon_stats.append({
+                "days": h,
+                "avg_return_pct": round(float(s_ret.mean()), 2),
+                "median_return_pct": round(float(s_ret.median()), 2),
+                "win_rate_pct": round(float((s_ret > 0).mean() * 100), 2),
+                "sample_size": len(events),
+                "events": events,
+            })
+        else:
+            horizon_stats.append({"days": h, "sample_size": 0})
+
+    return {"sample_size": len(picked), "horizons": horizon_stats}
 
 
 # ── 距離熊市 ──────────────────────────────────────────────────────────────────

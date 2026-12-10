@@ -33,6 +33,7 @@ import type {
   TodayMargin,
   NsfEpisode,
   SameLevel,
+  SameLevelDay,
   LeveragedMargin,
   YtdRow,
   IndexMonth,
@@ -267,7 +268,7 @@ interface StatsPanel {
   detailInfoId: string;
   detailTbodyId: string;
   /* 預設明細列多顯示的欄位（大跌幅度、大漲幅度、跌破均線幅度）；有 detailRow 時不用 */
-  extraField?: "drop_pct" | "gain_pct" | "touch_pct" | "vix";
+  extraField?: "drop_pct" | "gain_pct" | "touch_pct" | "vix" | "change_bp";
   /* 明細列額外欄位的格式（預設為百分比；VIX 是點數） */
   extraFmt?: (v: number) => string;
   extraFieldCls?: string;
@@ -312,7 +313,26 @@ function maPanel(maDays: 20 | 60 | 120 | 240 | 1200 | 2400): StatsPanel {
   };
 }
 
+function fedPanel(key: string, field: "fed_hike_stats" | "fed_cut_stats", word: string): StatsPanel {
+  return {
+    tbodyId: `t-${key}-stats`,
+    badgeId: `${key}-badge`,
+    detailId: `${key}-detail`,
+    detailInfoId: `${key}-detail-info`,
+    detailTbodyId: `t-${key}-detail`,
+    extraField: "change_bp",
+    extraFieldCls: "pct",
+    extraFmt: (v) => `${v > 0 ? "+" : ""}${v} bp`,
+    getStats: (data) => data?.[field],
+    badgeText: (s) => `Fed ${word}決議日前收盤買進（樣本 ${s.sample_size} 次）`,
+    detailInfo: (days, count) =>
+      `Fed ${word}前買進之後 ${days} 個交易日的個別報酬（共 ${count} 次）`,
+  };
+}
+
 const STATS_PANELS: Record<string, StatsPanel> = {
+  "fed-hike": fedPanel("fed-hike", "fed_hike_stats", "升息"),
+  "fed-cut": fedPanel("fed-cut", "fed_cut_stats", "降息"),
   "post-drop": {
     tbodyId: "t-post-drop-stats",
     badgeId: "post-drop-badge",
@@ -741,22 +761,27 @@ function renderSameLevel(s: SameLevel | null | undefined) {
     return;
   }
   el.style.display = "";
+  // 一個時間點一列，指數與 00631L 各一欄
   const ago = (d: string) => {
     const days = Math.round((Date.parse(s.date) - Date.parse(d)) / 86400000);
-    const y = Math.floor(days / 365);
-    const m = Math.floor((days % 365) / 30);
-    return `${days.toLocaleString()} 天前${y || m ? `（${y ? `${y} 年` : ""}${m ? `${m} 個月` : ""}）` : ""}`;
+    return `${days.toLocaleString()} 天前`;
   };
-  const row = (label: string, x: { date: string; close: number } | null) =>
-    `<tr><td class="left">${label}</td><td>${x ? `${x.date}<br><span class="today-total">收盤 ${x.close.toLocaleString()}<br>${ago(x.date)}</span>` : "—"}</td></tr>`;
+  const row = (label: string, x: SameLevelDay | null, note: string) =>
+    `<tr><td>${label}${x ? `<br><span class="today-total">${x.date}${note}</span>` : ""}</td>
+      <td>${x ? x.close.toLocaleString(undefined, { minimumFractionDigits: 2 }) : "—"}</td>
+      <td>${x?.etf_close != null ? x.etf_close.toFixed(2) : "—"}</td></tr>`;
   el.innerHTML = `
     <div class="today-head"><span>同點位歷史</span><b>${s.date}</b></div>
     <div class="today-value">${s.close.toLocaleString()}<small>點</small></div>
-    <table>
-      <thead><tr><th>${s.count.toLocaleString()} 個交易日曾出現</th><th>日期</th></tr></thead>
-      <tbody>${row("最近一次", s.latest)}${row("最早一次", s.earliest)}</tbody>
+    <table class="samelevel">
+      <thead><tr><th></th><th>加權指數</th><th>00631L</th></tr></thead>
+      <tbody>
+        ${row("今日", s, "")}
+        ${row("最近一次", s.latest, s.latest ? `<br>${ago(s.latest.date)}` : "")}
+        ${row("最早一次", s.earliest, s.earliest ? `<br>${ago(s.earliest.date)}` : "")}
+      </tbody>
     </table>
-    <div class="today-note">收盤在 ±1% 內算出現過，不含今日${s.count ? "" : s.all_time_high ? "（史上新高，從未到過）" : "（歷史上從未在此點位收盤，指數曾跳空越過）"}</div>`;
+    <div class="today-note">共 ${s.count.toLocaleString()} 個交易日收盤在 ±1% 內，不含今日${s.count ? "" : s.all_time_high ? "（史上新高，從未到過）" : "（歷史上從未在此點位收盤，指數曾跳空越過）"}</div>`;
   addCardExport(el, "同點位歷史", s.date);
 }
 

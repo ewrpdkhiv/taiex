@@ -15,6 +15,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from dca import _load_ticker_history as dca_load_ticker_history
 from dca import load_all_histories as dca_load_all_histories
 from dca import run_all as dca_run_all
 from dca import run_dip_buy_comparison as dca_run_dip_buy_comparison
@@ -30,6 +31,7 @@ from taiex_big_drops import (
     analyze_bear_market_distance,
     analyze_post_vix_returns,
     analyze_vix_spikes,
+    analyze_fed_returns,
     analyze_holiday_returns,
     analyze_ma_touch_returns,
     analyze_post_drop_returns,
@@ -257,7 +259,12 @@ def generate_data() -> None:
         lambda: rank_latest_margin(df, margin_df) if margin_df is not None else None,
     )
     payload["nsf"] = nsf_episodes(df)
-    payload["same_level"] = index_same_level(df)
+    etf = None
+    try:
+        etf = dca_load_ticker_history("00631L.TW")[0]
+    except Exception as exc:  # noqa: BLE001 - 00631L 失敗只少一行價格
+        print(f"⚠ 同點位 00631L 價格失敗：{exc}")
+    payload["same_level"] = index_same_level(df, etf)
     try:
         payload["leveraged_margin"] = load_leveraged_margin()
     except Exception as exc:  # noqa: BLE001 - 正2 融資失敗不應拖垮整份 data.json
@@ -282,6 +289,8 @@ def generate_data() -> None:
     payload["mid_autumn_stats"] = analyze_holiday_returns(df, MID_AUTUMN_DATES)
     payload["lunar_new_year_stats"] = analyze_holiday_returns(df, LUNAR_NEW_YEAR_DATES)
     payload["dragon_boat_stats"] = analyze_holiday_returns(df, DRAGON_BOAT_DATES)
+    payload["fed_hike_stats"] = analyze_fed_returns(df, "hike")
+    payload["fed_cut_stats"] = analyze_fed_returns(df, "cut")
     payload["streaks"] = find_longest_streaks(df)
     payload["data_start"] = pd.Timestamp(df["Date"].min()).strftime("%Y-%m-%d")
 

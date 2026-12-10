@@ -59,6 +59,7 @@ export interface PostEvent {
   gain_pct?: number;
   touch_pct?: number;
   vix?: number;
+  change_bp?: number;
 }
 
 /* 節日連假（中秋、過年、端午）的個別事件 */
@@ -178,10 +179,17 @@ export interface NsfEpisode {
 export interface SameLevel {
   date: string;
   close: number;
+  etf_close?: number | null;
   count: number;
   all_time_high?: boolean;
-  latest: { date: string; close: number } | null;
-  earliest: { date: string; close: number } | null;
+  latest: SameLevelDay | null;
+  earliest: SameLevelDay | null;
+}
+
+export interface SameLevelDay {
+  date: string;
+  close: number;
+  etf_close?: number | null;
 }
 
 export interface YtdRow {
@@ -228,6 +236,8 @@ export interface TaiexData extends Rankings {
   mid_autumn_stats?: Stats<HolidayEvent>;
   lunar_new_year_stats?: Stats<HolidayEvent>;
   dragon_boat_stats?: Stats<HolidayEvent>;
+  fed_hike_stats?: Stats<PostEvent>;
+  fed_cut_stats?: Stats<PostEvent>;
   streaks?: { up?: Streak[]; down?: Streak[] };
   index_monthly?: IndexMonth[];
   margin_monthly?: MarginMonth[];
