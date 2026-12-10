@@ -259,12 +259,13 @@ def generate_data() -> None:
         lambda: rank_latest_margin(df, margin_df) if margin_df is not None else None,
     )
     payload["nsf"] = nsf_episodes(df)
-    etf = None
-    try:
-        etf = dca_load_ticker_history("00631L.TW")[0]
-    except Exception as exc:  # noqa: BLE001 - 00631L 失敗只少一行價格
-        print(f"⚠ 同點位 00631L 價格失敗：{exc}")
-    payload["same_level"] = index_same_level(df, etf)
+    etfs = {}
+    for code in ("0050", "00631L"):
+        try:
+            etfs[code] = dca_load_ticker_history(f"{code}.TW")[0]
+        except Exception as exc:  # noqa: BLE001 - ETF 失敗只少一欄價格
+            print(f"⚠ 同點位 {code} 價格失敗：{exc}")
+    payload["same_level"] = index_same_level(df, etfs)
     try:
         payload["leveraged_margin"] = load_leveraged_margin()
     except Exception as exc:  # noqa: BLE001 - 正2 融資失敗不應拖垮整份 data.json

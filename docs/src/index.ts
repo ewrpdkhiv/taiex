@@ -761,20 +761,20 @@ function renderSameLevel(s: SameLevel | null | undefined) {
     return;
   }
   el.style.display = "";
-  // 一個時間點一列，指數與 00631L 各一欄
+  // 一個時間點一列；四欄要放進約 220px 的卡片，指數取整數（上方大字有小數）
   const ago = (d: string) => {
     const days = Math.round((Date.parse(s.date) - Date.parse(d)) / 86400000);
     return `${days.toLocaleString()} 天前`;
   };
   const row = (label: string, x: SameLevelDay | null, note: string) =>
     `<tr><td>${label}${x ? `<br><span class="today-total">${x.date}${note}</span>` : ""}</td>
-      <td>${x ? x.close.toLocaleString(undefined, { minimumFractionDigits: 2 }) : "—"}</td>
-      <td>${x?.etf_close != null ? x.etf_close.toFixed(2) : "—"}</td></tr>`;
+      <td>${x ? Math.round(x.close).toLocaleString() : "—"}</td>
+      ${["0050", "00631L"].map((code) => `<td>${x?.etfs?.[code]?.toFixed(2) ?? "—"}</td>`).join("")}</tr>`;
   el.innerHTML = `
     <div class="today-head"><span>同點位歷史</span><b>${s.date}</b></div>
     <div class="today-value">${s.close.toLocaleString()}<small>點</small></div>
     <table class="samelevel">
-      <thead><tr><th></th><th>加權指數</th><th>00631L</th></tr></thead>
+      <thead><tr><th></th><th>指數</th><th>0050</th><th>00631L</th></tr></thead>
       <tbody>
         ${row("今日", s, "")}
         ${row("最近一次", s.latest, s.latest ? `<br>${ago(s.latest.date)}` : "")}

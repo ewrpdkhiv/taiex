@@ -946,10 +946,11 @@ def nsf_episodes(df: pd.DataFrame) -> list[dict]:
 SAME_LEVEL_TOLERANCE = 0.01  # 收盤相差 ±1% 以內算同一點位
 
 
-def index_same_level(df: pd.DataFrame, etf: pd.DataFrame | None = None) -> dict | None:
+def index_same_level(df: pd.DataFrame, etfs: dict[str, pd.DataFrame] | None = None) -> dict | None:
     """最新收盤點位，在歷史上「收盤在 ±1% 以內」的最近一天與最早一天（不含最新一天），附當天收盤。
 
-    etf（含 Date、Close，這裡傳 00631L）有給時，最新一天與 latest/earliest 另附當天的 etf_close（查無該日為 None）。
+    etfs（代號 → 含 Date、Close 的 DataFrame，這裡傳 00631L、0050）：最新一天與 latest/earliest 另附
+    etfs = {代號: 當天收盤}（查無該日為 None）。
     count 為符合的歷史交易日數；從未出現過時 latest/earliest 為 None；all_time_high 表示最新收盤是否為歷史新高
     （count 為 0 不代表新高：指數也可能跳空越過這個點位）。
     """
@@ -960,18 +961,23 @@ def index_same_level(df: pd.DataFrame, etf: pd.DataFrame | None = None) -> dict 
     close = float(last["Close"])
     hit = d.iloc[:-1]
     hit = hit[(hit["Close"] / close - 1).abs() <= SAME_LEVEL_TOLERANCE]
-    etf_closes = {} if etf is None else {
-        pd.Timestamp(t).strftime("%Y-%m-%d"): round(float(c), 2) for t, c in zip(etf["Date"], etf["Close"]) if pd.notna(c)
+    closes_by_code = {
+        code: {pd.Timestamp(t).strftime("%Y-%m-%d"): round(float(c), 2)
+               for t, c in zip(e["Date"], e["Close"]) if pd.notna(c)}
+        for code, e in (etfs or {}).items()
     }
+
+    def etf_on(day: str) -> dict:
+        return {code: closes.get(day) for code, closes in closes_by_code.items()}
 
     def fmt(r) -> dict:
         day = pd.Timestamp(r["Date"]).strftime("%Y-%m-%d")
-        return {"date": day, "close": round(float(r["Close"]), 2), "etf_close": etf_closes.get(day)}
+        return {"date": day, "close": round(float(r["Close"]), 2), "etfs": etf_on(day)}
 
     return {
         "date": pd.Timestamp(last["Date"]).strftime("%Y-%m-%d"),
         "close": round(close, 2),
-        "etf_close": etf_closes.get(pd.Timestamp(last["Date"]).strftime("%Y-%m-%d")),
+        "etfs": etf_on(pd.Timestamp(last["Date"]).strftime("%Y-%m-%d")),
         "count": len(hit),
         "all_time_high": bool(close >= float(d.iloc[:-1]["Close"].max())) if len(d) > 1 else True,
         "latest": fmt(hit.iloc[-1]) if len(hit) else None,

@@ -179,7 +179,7 @@ export interface NsfEpisode {
 export interface SameLevel {
   date: string;
   close: number;
-  etf_close?: number | null;
+  etfs?: Record<string, number | null>;
   count: number;
   all_time_high?: boolean;
   latest: SameLevelDay | null;
@@ -189,7 +189,7 @@ export interface SameLevel {
 export interface SameLevelDay {
   date: string;
   close: number;
-  etf_close?: number | null;
+  etfs?: Record<string, number | null>;
 }
 
 export interface YtdRow {

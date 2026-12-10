@@ -1105,9 +1105,10 @@ class TestSameLevelAllTimeHigh:
         df = pd.DataFrame({"Date": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03"]),
                            "Close": [100.0, 100.5, 100.0]})
         etf = pd.DataFrame({"Date": pd.to_datetime(["2020-01-02"]), "Close": [12.345]})
-        r = index_same_level(df, etf)
-        assert r and r["latest"]["etf_close"] == 12.35 and r["earliest"]["etf_close"] is None
-        assert r["etf_close"] is None  # 最新一天查無 ETF 價格
+        r = index_same_level(df, {"0050": etf})
+        assert r and r["latest"]["etfs"] == {"0050": 12.35}
+        assert r["earliest"]["etfs"] == {"0050": None}
+        assert r["etfs"] == {"0050": None}  # 最新一天查無 ETF 價格
 
 
 def test_index_monthly():
