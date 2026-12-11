@@ -228,6 +228,19 @@
           grid-column: span 2;
         }
       }
+      /* 四欄並排的電腦寬度：同點位卡四欄資料放不進一格，跨兩格；
+         維持率卡一起跨兩格，第二排才不會空一格 */
+      @media (min-width: 1044px) {
+        #today-maintenance,
+        #today-samelevel {
+          grid-column: span 2;
+        }
+        #today-samelevel table.samelevel td,
+        #today-samelevel table.samelevel th {
+          padding: 4px 6px;
+          font-size: 0.85rem;
+        }
+      }
       /* YTD 卡：欄寬依內容，放不下時橫向捲動，不被卡片裁掉 */
       #today-ytd {
         overflow-x: auto;
@@ -799,7 +812,7 @@
               </tbody>
             </table>
           </div>
-          <div class="today-note" style="padding: 0 16px 12px">以 VIX 站上 30 當日的加權指數收盤為基準；VIX 為美股時段，出現在台股收盤之後；相隔 30 天以上才算新一波</div>
+          <div class="today-note" style="padding: 0 16px 12px">以 VIX 站上 30 的下一個交易日加權指數收盤進場（VIX 為美股時段，台股收盤後才知道）；相隔 30 天以上才算新一波</div>
           <div id="post-vix30-detail">
             <div class="chart-panel-header">
               <span class="chart-info" id="post-vix30-detail-info">—</span>
@@ -847,7 +860,7 @@
               </tbody>
             </table>
           </div>
-          <div class="today-note" style="padding: 0 16px 12px">以 VIX 站上 40 當日的加權指數收盤為基準；VIX 為美股時段，出現在台股收盤之後；相隔 30 天以上才算新一波</div>
+          <div class="today-note" style="padding: 0 16px 12px">以 VIX 站上 40 的下一個交易日加權指數收盤進場（VIX 為美股時段，台股收盤後才知道）；相隔 30 天以上才算新一波</div>
           <div id="post-vix40-detail">
             <div class="chart-panel-header">
               <span class="chart-info" id="post-vix40-detail-info">—</span>
@@ -1614,7 +1627,7 @@
               </tbody>
             </table>
           </div>
-          <p class="today-note">報酬率 = 損益 ÷ 投入金額；日期與金額取自媒體整理的財政部公告，各來源略有出入</p>
+          <p class="today-note">報酬率 = 損益 ÷ 投入金額；進行中的那次大盤漲跌算到最新收盤；日期與金額取自媒體整理的財政部公告，各來源略有出入</p>
         </div>
       </div>
     </div>

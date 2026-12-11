@@ -969,6 +969,9 @@ class TestNsfAndSameLevel:
         e = nsf_episodes(df)[0]
         assert e["return_pct"] == -92.25 and e["entry_close"] == 90.0 and e["index_pct"] == 22.22
 
+        ongoing = nsf_episodes(df)[-1]
+        assert ongoing["exit"] is None and ongoing["return_pct"] is None and ongoing["exit_close"] is None
+
         rows = [{"date": f"d{i}", "MarginPurchaseTodayBalance": b, "MarginPurchaseYesterdayBalance": a}
                 for i, (a, b) in enumerate([(5, 4), (4, 6), (6, 8)])]
         s = _margin_streak(rows)
@@ -1071,9 +1074,9 @@ class TestAnalyzePostVixReturns:
         r = analyze_post_vix_returns(df, vix, 30.0, horizons=(1, 3))
         assert r["sample_size"] == 1
         h1, h3 = r["horizons"]
-        # 基準：首次站上 30 的 2020-01-02 收盤 90
-        assert h1["events"] == [{"date": "2020-01-02", "vix": 31.0, "return_pct": pytest.approx(-11.11, abs=0.01)}]
-        assert h3["avg_return_pct"] == pytest.approx(33.33, abs=0.01) and h3["win_rate_pct"] == 100.0
+        # 首次站上 30 是 2020-01-02；隔天收盤 80 進場
+        assert h1["events"] == [{"date": "2020-01-02", "vix": 31.0, "return_pct": pytest.approx(25.0)}]
+        assert h3["avg_return_pct"] == pytest.approx(37.5) and h3["win_rate_pct"] == 100.0
 
     def test_insufficient_sample(self):
         df = _make_df([100, 90])

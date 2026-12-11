@@ -766,10 +766,21 @@ function renderSameLevel(s: SameLevel | null | undefined) {
     const days = Math.round((Date.parse(s.date) - Date.parse(d)) / 86400000);
     return `${days.toLocaleString()} 天前`;
   };
+  // 只標在今日列：今日相對「最早一次」的漲跌幅；缺價格時不顯示
+  const diff = (now: number | null | undefined, then: number | null | undefined) => {
+    if (now == null || !then) return "";
+    const p = (now / then - 1) * 100;
+    return `<br><span class="today-rank ${p > 0 ? "gain" : p < 0 ? "drop" : ""}">${fmtSigned(p, 1)}%</span>`;
+  };
   const row = (label: string, x: SameLevelDay | null, note: string) =>
     `<tr><td>${label}${x ? `<br><span class="today-total">${x.date}${note}</span>` : ""}</td>
-      <td>${x ? Math.round(x.close).toLocaleString() : "—"}</td>
-      ${["0050", "00631L"].map((code) => `<td>${x?.etfs?.[code]?.toFixed(2) ?? "—"}</td>`).join("")}</tr>`;
+      <td>${x ? Math.round(x.close).toLocaleString() + (x === s ? diff(s.close, s.earliest?.close) : "") : "—"}</td>
+      ${["0050", "00631L"]
+        .map((code) => {
+          const v = x?.etfs?.[code];
+          return `<td>${v?.toFixed(2) ?? "—"}${x === s ? diff(v, s.earliest?.etfs?.[code]) : ""}</td>`;
+        })
+        .join("")}</tr>`;
   el.innerHTML = `
     <div class="today-head"><span>同點位歷史</span><b>${s.date}</b></div>
     <div class="today-value">${s.close.toLocaleString()}<small>點</small></div>
@@ -781,7 +792,7 @@ function renderSameLevel(s: SameLevel | null | undefined) {
         ${row("最早一次", s.earliest, s.earliest ? `<br>${ago(s.earliest.date)}` : "")}
       </tbody>
     </table>
-    <div class="today-note">共 ${s.count.toLocaleString()} 個交易日收盤在 ±1% 內，不含今日${s.count ? "" : s.all_time_high ? "（史上新高，從未到過）" : "（歷史上從未在此點位收盤，指數曾跳空越過）"}</div>`;
+    <div class="today-note">共 ${s.count.toLocaleString()} 個交易日收盤在 ±1% 內，不含今日；% 為今日相對最早一次${s.count ? "" : s.all_time_high ? "（史上新高，從未到過）" : "（歷史上從未在此點位收盤，指數曾跳空越過）"}</div>`;
   addCardExport(el, "同點位歷史", s.date);
 }
 
@@ -873,12 +884,12 @@ function renderNsf(list: NsfEpisode[] | undefined) {
     .slice()
     .reverse()
     .map((e) => {
-      const cls = e.profit < 0 ? "drop" : "gain";
+      const cls = e.profit == null ? "" : e.profit < 0 ? "drop" : "gain";
       return `<tr>
         <td class="left date">${e.entry}</td>
-        <td class="left date">${e.exit}</td>
-        <td>${e.amount.toLocaleString()}</td>
-        <td class="${cls}">${e.profit > 0 ? "+" : ""}${e.profit.toLocaleString()}</td>
+        <td class="left date">${e.exit ?? "進行中"}</td>
+        <td>${e.amount?.toLocaleString() ?? "—"}</td>
+        <td class="${cls}">${e.profit == null ? "—" : `${e.profit > 0 ? "+" : ""}${e.profit.toLocaleString()}`}</td>
         <td class="${cls}">${pct(e.return_pct)}</td>
         <td>${pt(e.entry_close)}</td>
         <td>${pt(e.exit_close)}</td>

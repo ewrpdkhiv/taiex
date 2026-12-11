@@ -100,7 +100,7 @@ uv run python taiex_big_drops.py --csv data.csv --threshold 6 --start 2010-01-01
 關鍵演算法：
 
 - **XIRR**（`_xirr()`）：Newton-Raphson + Bisection 雙重求解，cashflow 流出為負值
-- **最大回撤**（`_max_drawdown()`）：逐日重建持倉市值，追蹤 peak
+- **最大回撤**（`_max_drawdown()`）：持有期間含息單位淨值的回撤（不受新投入資金稀釋，固定扣款與大跌加碼因此相同，加碼比較表不列回撤）
 - **股息再投入**：除息日次交易日以當日收盤價買入小數股；`run_dca()` 使用 `auto_adjust=False` 以取得未調整的原始股息資料（`stock.dividends`）
 
 ### 前端頁面：[docs/](docs/)
@@ -121,16 +121,17 @@ K 線圖使用 ECharts 5，PNG 匯出使用 html2canvas；兩者從 npm 安裝�
 
 ### 自動更新：[.github/workflows/update-data.yml](.github/workflows/update-data.yml)
 
-排程改由**本機**負責（GitHub cron 不穩）：[scripts/local_update.sh](scripts/local_update.sh) 執行 `generate_static.py`、commit 並 push 到 `main`，push 觸發此 workflow 建置並部署。本機 crontab（台灣時間，週一至週五 05:00～21:00 每小時整點，每天 17 次；六日與夜間不更新）：
+排程改由**本機**負責（GitHub cron 不穩）：[scripts/local_update.sh](scripts/local_update.sh) 在獨立的 clone（`~/.local/share/taiex-publish`，首次執行自動建立）裡執行 `generate_static.py`、commit 並 push 到 `main`，push 觸發此 workflow 建置並部署。因此**程式改動要 push 到 `main` 才會影響每日資料**，開發目錄也要 `git pull` 才看得到新資料。部分資料產生失敗時仍推送成功的部分，並跳桌面通知；紀錄在 `~/.local/state/taiex-update.log`。本機 crontab（台灣時間，週一至週五 06:00～22:00 每小時整點，每天 17 次；六日與夜間不更新）：
 
 ```cron
-0 5-21 * * 1-5 /home/cjkc/下載/0整理/project_ai/taiex/scripts/local_update.sh >> /tmp/taiex-update.log 2>&1
+0 6-22 * * 1-5 /home/cjkc/下載/0整理/project_ai/taiex/scripts/local_update.sh >> /tmp/taiex-update.log 2>&1
 ```
 
 workflow 觸發條件：push 到 `main` 與手動 `workflow_dispatch`。workflow **不產生資料**，只做 `npm run build`（含 `tsc` 型別檢查）並用 `actions/deploy-pages` 部署 `dist/`（GitHub Pages 的 Source 須設為「GitHub Actions」；部署失敗會等 30 秒自動重試一次），部署的是 repo 裡現有的資料。任何步驟失敗時，最後的 `Notify on failure` 步驟會自動建立（或在既有開放中的）GitHub Issue 留言通知，避免失敗被靜靜忽略。
 
 ## 關鍵實作細節
 
+- **盤中價不入快取**：`price_cache.settled()` 丟掉空值與尚未收盤的當日列（台股 14:00、美股 16:30 後才算定案）；新增 Yahoo 資料來源要套用
 - **民國年解析**：CSV 日期年份 < 200 時自動加 1911（`_parse_roc_or_ad_date()`）
 - **TWSE 歷史補齊快取**：1999～2000 的證交所月資料由 `cached_month_fetch()` 快取於 `cache/index/TWSE_1999_2000.csv`（查詢失敗的月份不寫入，下次再查；要重抓就刪掉檔案）；近期區間每次都重新查詢。「🩹 補齊」訊息每次仍會出現，因為合併是在記憶體中進行
 - **DCA 股價快取的分割偵測**：Yahoo 遇到分割／配股會回溯調整整段歷史。增量更新時若重疊日期收盤價比值的中位數偏離超過 0.5%（`_price_basis_changed()`），`_load_ticker_history()` 會改抓全部歷史覆寫快取；重抓失敗或不完整時沿用舊快取。已經混到兩種基準的快取偵測不到，要刪掉檔案重抓

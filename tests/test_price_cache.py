@@ -59,3 +59,16 @@ class TestMergeFrames:
         fresh = pd.DataFrame(columns=["Date", "Close"])
         result = _merge_frames(cached, fresh)
         pd.testing.assert_frame_equal(result, cached)
+
+
+def test_settled_drops_intraday_and_empty_rows():
+    from price_cache import settled
+
+    df = pd.DataFrame({"Date": pd.to_datetime(["2026-12-09", "2026-12-10", "2026-12-11"]),
+                       "Close": [1.0, float("nan"), 3.0]})
+    at = lambda s: pd.Timestamp(s, tz="Asia/Taipei")  # noqa: E731
+    days = lambda t, now: settled(df, t, at(now))["Date"].dt.day.tolist()  # noqa: E731
+    assert days("2330.TW", "2026-12-11 09:34") == [9]
+    assert days("^TWII", "2026-12-11 14:00") == [9, 11]
+    # 台灣 12-11 白天，美東仍是 12-10 晚上：12-11 還不存在
+    assert days("SPY", "2026-12-11 14:00") == [9]

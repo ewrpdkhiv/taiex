@@ -218,11 +218,13 @@ EVENT_SHORT_NAMES: dict[str, str] = {
 def _cached_yf_download(cache_path, ticker: str, start: str, cols: list[str]) -> pd.DataFrame:
     """從快取讀取 + 增量抓取 yfinance 資料，回傳合併後、依 start 篩選的 DataFrame。"""
     import yfinance as yf  # pylint: disable=import-outside-toplevel
-    from price_cache import OVERLAP_DAYS, _merge_frames, read_cache, write_cache
+    from price_cache import OVERLAP_DAYS, _merge_frames, read_cache, settled, write_cache
 
     cached = read_cache(cache_path)
+    if cached is not None:
+        cached = settled(cached, ticker)
     start_ts = pd.Timestamp(start)
-    if cached is None or start_ts < cached["Date"].min():
+    if cached is None or cached.empty or start_ts < cached["Date"].min():
         fetch_start = start
     else:
         fetch_start = max(
@@ -239,6 +241,7 @@ def _cached_yf_download(cache_path, ticker: str, start: str, cols: list[str]) ->
     fresh.index.name = "Date"
     fresh = fresh.reset_index()
     fresh["Date"] = pd.to_datetime(fresh["Date"])
+    fresh = settled(fresh, ticker)
 
     combined = _merge_frames(cached, fresh)
     write_cache(cache_path, combined)
@@ -920,11 +923,16 @@ NSF_EPISODES: list[dict] = [
     {"entry": "2020-03-20", "exit": "2020-10-12", "amount": 7.57, "profit": 2.58},
     {"entry": "2022-07-13", "exit": "2023-04-13", "amount": 545.08, "profit": 83.0},
     {"entry": "2025-04-09", "exit": "2026-01-12", "amount": 122.5, "profit": 99.32},
+    # 第 10 次：2026-11-06 決議，11-09 起執行；退場後補上 exit／amount／profit
+    {"entry": "2026-11-09", "exit": None, "amount": None, "profit": None},
 ]
 
 
 def nsf_episodes(df: pd.DataFrame) -> list[dict]:
-    """國安基金歷次進出場，附報酬率（損益 ÷ 動用金額）與進出場日加權指數收盤、期間指數漲跌%。"""
+    """國安基金歷次進出場，附報酬率（損益 ÷ 動用金額）與進出場日加權指數收盤、期間指數漲跌%。
+
+    尚未退場的那次 exit／amount／profit／return_pct／exit_close 為 None，index_pct 算到最新收盤。
+    """
     d = df.dropna(subset=["Close"]).sort_values("Date")
 
     def close_on(day: str) -> float | None:
@@ -933,12 +941,14 @@ def nsf_episodes(df: pd.DataFrame) -> list[dict]:
 
     out = []
     for i, e in enumerate(NSF_EPISODES, start=1):
-        c0, c1 = close_on(e["entry"]), close_on(e["exit"])
+        c0 = close_on(e["entry"])
+        c1 = close_on(e["exit"]) if e["exit"] else None
+        end = c1 if e["exit"] else (float(d.iloc[-1]["Close"]) if c0 else None)
         out.append({
             "no": i, **e,
-            "return_pct": round(e["profit"] / e["amount"] * 100, 2),
+            "return_pct": round(e["profit"] / e["amount"] * 100, 2) if e["amount"] else None,
             "entry_close": c0, "exit_close": c1,
-            "index_pct": round((c1 / c0 - 1) * 100, 2) if c0 and c1 else None,
+            "index_pct": round((end / c0 - 1) * 100, 2) if c0 and end else None,
         })
     return out
 
@@ -1955,7 +1965,7 @@ def analyze_holiday_returns(
 
 # FOMC 調整聯邦基金利率目標的決議日（美東日期，含臨時會議）與幅度（bp，升息為正、降息為負）。
 # 手動維護：新增決議時加在最後；資料自 1998 年起（台股資料最早 1997-07）。
-# 已用 FRED（DFEDTAR／DFEDTARU／DFEDTARL）逐筆核對至 2026-12-05：2008-12 起 FRED 為生效日（決議日隔天）。
+# 已用 FRED（DFEDTAR／DFEDTARU／DFEDTARL）逐筆核對至 2026-12-05（2026-12-09 依 Fed 聲明）：2008-12 起 FRED 為生效日（決議日隔天）。
 # 2008-12-16 降至 0～0.25%（從 1%），-75 為區間上限的變動。
 FED_RATE_CHANGES: tuple[tuple[str, int], ...] = (
     ("1998-09-29", -25), ("1998-10-15", -25), ("1998-11-17", -25),
@@ -1983,7 +1993,7 @@ FED_RATE_CHANGES: tuple[tuple[str, int], ...] = (
     ("2023-02-01", 25), ("2023-03-22", 25), ("2023-05-03", 25), ("2023-07-26", 25),
     ("2024-09-18", -50), ("2024-11-07", -25), ("2024-12-18", -25),
     ("2025-09-17", -25), ("2025-10-29", -25), ("2025-12-10", -25),
-    ("2026-09-16", 25),
+    ("2026-09-16", 25), ("2026-12-09", 25),
 )
 
 
@@ -2191,9 +2201,8 @@ def analyze_post_vix_returns(
 ) -> dict:
     """統計 VIX 收盤首次站上 threshold 之後 N 個交易日的加權指數報酬與勝率。
 
-    以 VIX 站上門檻當日的加權指數收盤為基準（與「VIX 首次站上 30 時的 drawdown」表同一天；
-    VIX 是美股時段，出現在台股收盤之後）。回傳格式同 analyze_post_drop_returns，
-    events 為 {date, vix, return_pct}。
+    VIX 是美股時段，收盤值出現在台股收盤之後，所以以「下一個台股交易日」收盤進場；
+    回傳格式同 analyze_post_drop_returns，events 為 {date, vix, return_pct}（date 為 VIX 站上門檻日）。
     """
     d = df.dropna(subset=["Close"]).sort_values("Date").reset_index(drop=True)
     closes = d["Close"].to_numpy(dtype=float)
@@ -2208,10 +2217,10 @@ def analyze_post_vix_returns(
             {
                 "date": dates[i].strftime("%Y-%m-%d"),
                 "vix": round(float(vix_s.loc[dates[i]]), 1),
-                "return_pct": round(float((closes[i + h] - closes[i]) / closes[i] * 100), 2),
+                "return_pct": round(float((closes[i + 1 + h] - closes[i + 1]) / closes[i + 1] * 100), 2),
             }
             for i in starts
-            if i + h < n
+            if i + 1 + h < n
         ]
         if events:
             s = pd.Series([e["return_pct"] for e in events])
@@ -2272,7 +2281,9 @@ def _fetch_ytd_history(ticker: str) -> pd.DataFrame:
         hist.index = hist.index.tz_localize(None)
     out = hist[["Close"]].copy()
     out.index.name = "Date"
-    return out.reset_index()
+    from price_cache import settled  # pylint: disable=import-outside-toplevel
+
+    return settled(out.reset_index(), ticker)
 
 
 def load_ytd_returns(index_df: pd.DataFrame, fetch=_fetch_ytd_history) -> list[dict]:

@@ -56,28 +56,20 @@ class TestXirr:
 
 
 class TestMaxDrawdown:
-    def test_no_share_events_returns_none(self):
-        dates = pd.date_range("2020-01-01", periods=3, freq="D")
-        close = pd.Series([100, 110, 90], index=dates)
-        assert _max_drawdown([], close, dates) is None
+    def _series(self, values):
+        return pd.Series(values, index=pd.date_range("2020-01-01", periods=len(values), freq="D"), dtype=float)
+
+    def test_empty_returns_none(self):
+        assert _max_drawdown(self._series([]), self._series([])) is None
 
     def test_known_drawdown_percentage(self):
-        dates = pd.date_range("2020-01-01", periods=5, freq="D")
-        close = pd.Series([100, 120, 80, 90, 110], index=dates)
-        share_events = [(dates[0], 10.0)]  # 第一天買入 10 股
+        close = self._series([100, 120, 80, 90, 110])
+        assert _max_drawdown(close, close * 0) == pytest.approx(-33.33, abs=0.01)
 
-        # 市值序列：1000, 1200(peak), 800, 900, 1100
-        # 最大回撤 = (800 - 1200) / 1200 = -33.33%
-        result = _max_drawdown(share_events, close, dates)
-        assert result == pytest.approx(-33.33, abs=0.01)
-
-    def test_monotonically_rising_price_has_zero_drawdown(self):
-        dates = pd.date_range("2020-01-01", periods=4, freq="D")
-        close = pd.Series([100, 110, 120, 130], index=dates)
-        share_events = [(dates[0], 5.0)]
-
-        result = _max_drawdown(share_events, close, dates)
-        assert result == 0.0
+    def test_dividend_is_not_a_drawdown(self):
+        close = self._series([100, 95, 95])
+        divs = self._series([0, 5, 0])
+        assert _max_drawdown(close, divs) == 0.0
 
 
 # ── _merge_extra_buys ────────────────────────────────────────────────────
@@ -100,12 +92,13 @@ class TestMergeExtraBuys:
         extra = {dates[3]: 2000.0}
         result = _merge_extra_buys(buy_events, extra, dates)
         assert result[dates[0]] == 1000.0
-        assert result[dates[3]] == 2000.0
+        assert dates[3] not in result  # 觸發日當天不買
+        assert result[dates[4]] == 2000.0
 
     def test_extra_buy_colliding_with_existing_date_sums_amounts(self):
         dates = self._trading_dates()
         buy_events = {dates[2]: 1000.0}
-        extra = {dates[2]: 2000.0}
+        extra = {dates[1]: 2000.0}
         result = _merge_extra_buys(buy_events, extra, dates)
         assert result[dates[2]] == 3000.0
 
@@ -122,7 +115,7 @@ class TestMergeExtraBuys:
         dates = self._trading_dates()
         buy_events = {dates[0]: 1000.0}
         _merge_extra_buys(buy_events, {dates[3]: 500.0}, dates)
-        assert dates[3] not in buy_events
+        assert dates[4] not in buy_events
 
 
 # ── run_yearly ───────────────────────────────────────────────────────────
@@ -186,3 +179,24 @@ def test_leveraged_amount_is_divided():
         assert r is not None
         assert r["monthly_amount"] == per_buy
         assert r["invested"] == per_buy * 13
+
+
+def test_load_ticker_history_keeps_cached_close_when_yahoo_returns_nan(tmp_path, monkeypatch):
+    import dca
+    import price_cache
+
+    monkeypatch.setattr(price_cache, "CACHE_DIR", tmp_path)
+    day = pd.Timestamp("2026-12-10")
+    price_cache.write_cache(tmp_path / "dca" / "X.csv",
+                            pd.DataFrame({"Date": [day], "Close": [91.1], "Dividends": [0.0]}))
+
+    class FakeTicker:
+        def __init__(self, _):
+            pass
+
+        def history(self, **_):
+            return pd.DataFrame({"Close": [float("nan")], "Dividends": [0.0]}, index=[day])
+
+    monkeypatch.setattr(dca.yf, "Ticker", FakeTicker)
+    df, _ = dca._load_ticker_history("X")
+    assert df["Close"].tolist() == [91.1]

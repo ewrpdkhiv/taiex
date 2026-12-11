@@ -175,6 +175,16 @@ function toggleCol(key: ColKey) {
   byId("table-container").innerHTML = renderTable();
 }
 
+// 比本情境最早起始日晚超過 45 天（上市較晚或資料源缺漏）：期間不同，績效不能直接並排比較
+function lateStartNote(ticker: string): string {
+  const mine = _results.find((r) => r.ticker === ticker)?.start_date;
+  if (!mine) return "";
+  const earliest = Math.min(..._results.map((r) => Date.parse(r.start_date)));
+  return Date.parse(mine) - earliest > 45 * 86400000
+    ? `<div class="late-start">⚠ 資料自 ${mine.slice(0, 7)}，期間較短</div>`
+    : "";
+}
+
 function renderTable(): string {
   const filtered = applyFilters(_results);
   if (!filtered.length) {
@@ -203,7 +213,7 @@ function renderTable(): string {
       return `
       <tr class="${sel ? "selected" : ""}" onclick="togglePortfolio('${d.ticker}')">
         <td>${sel ? "✓" : i + 1}</td>
-        <td><div class="ticker">${d.ticker}</div><div class="name">${d.name}</div></td>
+        <td><div class="ticker">${d.ticker}</div><div class="name">${d.name}</div>${lateStartNote(d.ticker)}</td>
         ${vis("invested") ? `<td>${moneyStr(d.invested)}</td>` : ""}
         ${vis("months") ? `<td>${d.months}</td>` : ""}
         ${vis("shares") ? `<td>${sharesStr(re.shares)}</td>` : ""}
@@ -265,8 +275,6 @@ function renderDipCompareTable(): string {
   const sorted = [...withDelta].sort(
     (a, b) => (b.deltaIrr ?? -Infinity) - (a.deltaIrr ?? -Infinity),
   );
-  const ddStr = (v: number | null) => (v != null ? v.toFixed(2) + "%" : "—");
-
   const rows_ = sorted
     .map((d, i) => {
       const b = d.baseline,
@@ -276,15 +284,13 @@ function renderDipCompareTable(): string {
         d.deltaIrr != null ? (d.deltaIrr >= 0 ? "+" : "") + d.deltaIrr.toFixed(2) + "%" : "—";
       return `<tr>
         <td>${i + 1}</td>
-        <td><div class="ticker">${d.ticker}</div><div class="name">${d.name}</div></td>
+        <td><div class="ticker">${d.ticker}</div><div class="name">${d.name}</div>${lateStartNote(d.ticker)}</td>
         <td>${d.dip_trigger_count}</td>
         <td>${moneyStr(b.invested)}</td>
         <td>${moneyStr(dp.invested)}</td>
         <td><span class="${rateClass(b.irr)}">${rateStr(b.irr)}</span></td>
         <td><span class="${rateClass(dp.irr)}">${rateStr(dp.irr)}</span></td>
         <td><span class="${deltaClass}">${deltaStr}</span></td>
-        <td>${ddStr(b.max_drawdown)}</td>
-        <td>${ddStr(dp.max_drawdown)}</td>
       </tr>`;
     })
     .join("");
@@ -300,8 +306,6 @@ function renderDipCompareTable(): string {
         <th>固定 XIRR</th>
         <th>加碼 XIRR</th>
         <th>XIRR 差異</th>
-        <th>固定回撤</th>
-        <th>加碼回撤</th>
       </tr>
     </thead>
     <tbody>${rows_}</tbody>

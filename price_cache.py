@@ -41,6 +41,20 @@ def _price_basis_changed(cached: pd.DataFrame, fresh: pd.DataFrame, tolerance: f
     return bool(not deviation.empty and deviation.median() > tolerance)
 
 
+def settled(df: pd.DataFrame, ticker: str, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """丟掉收盤價為空的列，以及交易所當天還沒收盤的盤中列（Yahoo 會把即時價放在收盤價欄）。
+
+    shortcut: 只用固定的定案時間（台股 14:00、美股 16:30），資料源延遲更久時需改為核對成交資料。
+    """
+    taiwan = ticker == "^TWII" or ticker.endswith((".TW", ".TWO"))
+    tz, hour = ("Asia/Taipei", 14.0) if taiwan else ("America/New_York", 16.5)
+    local = (pd.Timestamp.now(tz="UTC") if now is None else now).tz_convert(tz)
+    last = local.normalize().tz_localize(None)
+    if local.hour + local.minute / 60 < hour:
+        last -= pd.Timedelta(days=1)
+    return df[df["Close"].notna() & (df["Date"] <= last)].reset_index(drop=True)
+
+
 def read_cache(path: Path) -> pd.DataFrame | None:
     if not path.exists():
         return None

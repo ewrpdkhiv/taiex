@@ -137,38 +137,16 @@ def _xirr(cashflows: list[tuple[pd.Timestamp, float]]) -> float | None:
     return round((lo + hi) / 2.0 * 100, 2)
 
 
-def _max_drawdown(
-    share_events: list[tuple[pd.Timestamp, float]],
-    close: pd.Series,
-    trading_dates: pd.DatetimeIndex,
-) -> float | None:
-    """計算投資組合市值的最大回撤（%，負值）。"""
-    if not share_events:
+def _max_drawdown(close: pd.Series, divs: pd.Series) -> float | None:
+    """持有期間含息淨值的最大回撤（%，負值）。
+
+    用單位淨值而不是帳戶市值：定期投入的新錢會墊高市值，把跌幅藏起來。
+    """
+    c = close.dropna()
+    if c.empty:
         return None
-    events = sorted(share_events)
-    first_date = events[0][0]
-    event_idx = 0
-    running_shares = 0
-    peak = 0.0
-    max_dd = 0.0
-
-    for date in trading_dates:
-        if date < first_date:
-            continue
-        while event_idx < len(events) and events[event_idx][0] <= date:
-            running_shares += events[event_idx][1]
-            event_idx += 1
-        if running_shares <= 0 or date not in close.index:
-            continue
-        value = running_shares * float(close[date])
-        if value > peak:
-            peak = value
-        if peak > 0:
-            dd = (value - peak) / peak
-            if dd < max_dd:
-                max_dd = dd
-
-    return round(max_dd * 100, 2) if max_dd < 0 else 0.0
+    nav = ((c + divs.reindex(c.index).fillna(0.0)) / c.shift(1)).fillna(1.0).cumprod()
+    return round(float((nav / nav.cummax() - 1).min()) * 100, 2)
 
 
 def _next_trading_day(
@@ -183,7 +161,7 @@ def _merge_extra_buys(
     extra_buys: dict[pd.Timestamp, float] | None,
     trading_dates: pd.DatetimeIndex,
 ) -> dict[pd.Timestamp, float]:
-    """將加碼買點（如大跌日）併入既有的定期定額買點，對齊至下一個交易日。
+    """將加碼買點併入既有的定期定額買點；鍵是觸發日（如大跌日），實際買在其後第一個交易日。
 
     若加碼日與既有買點對齊到同一個交易日，金額相加而非覆蓋。
     """
@@ -194,8 +172,8 @@ def _merge_extra_buys(
     for d, amt in extra_buys.items():
         if d < first_date or d > last_date:
             continue
-        actual = _next_trading_day(d, trading_dates)
-        if actual is not None and actual <= last_date:
+        actual = _next_trading_day(d + pd.Timedelta(days=1), trading_dates)
+        if actual is not None:
             merged[actual] = merged.get(actual, 0.0) + amt
     return merged
 
@@ -207,10 +185,12 @@ def _load_ticker_history(ticker: str) -> tuple[pd.DataFrame, float | None]:
     有快取則只抓「快取最後日期 - OVERLAP_DAYS」之後的增量資料並合併回快取；
     若重疊日期的收盤價對不上（分割／配股後 Yahoo 回溯調整），改抓全部歷史覆寫快取。
     """
-    from price_cache import CACHE_DIR, OVERLAP_DAYS, _merge_frames, _price_basis_changed, read_cache, write_cache
+    from price_cache import CACHE_DIR, OVERLAP_DAYS, _merge_frames, _price_basis_changed, read_cache, settled, write_cache
 
     cache_path = CACHE_DIR / "dca" / f"{ticker}.csv"
     cached = read_cache(cache_path)
+    if cached is not None:
+        cached = settled(cached, ticker)  # 清掉以前存進快取的盤中價與空值
     stock = yf.Ticker(ticker)
 
     def download(**kwargs) -> pd.DataFrame:
@@ -227,9 +207,11 @@ def _load_ticker_history(ticker: str) -> tuple[pd.DataFrame, float | None]:
             hist["Dividends"] = 0.0
         fresh = hist[["Close", "Dividends"]].copy()
         fresh.index.name = "Date"
-        return fresh.reset_index()
+        # Yahoo 偶爾回傳收盤價為空的列（隔天清晨常見），不丟掉會把快取裡已有的收盤覆蓋掉
+        return settled(fresh.reset_index(), ticker)
 
-    if cached is None:
+    if cached is None or cached.empty:
+        cached = None
         fresh = download(period="max")
     else:
         fetch_start = (cached["Date"].max() - pd.Timedelta(days=OVERLAP_DAYS)).strftime("%Y-%m-%d")
@@ -339,8 +321,6 @@ def run_dca(
 
     shares = 0
     pending_re: dict[pd.Timestamp, float] = {}
-    share_events: list[tuple[pd.Timestamp, float]] = []  # 最大回撤用
-
     invested = 0.0
     buy_count = 0
     actual_start: pd.Timestamp | None = None
@@ -363,7 +343,6 @@ def run_dca(
                     qty = pending_re[date] / price
                     if qty > 0:
                         shares += qty
-                        share_events.append((date, qty))
             pending_re.pop(date)
 
         # ③ 定期定額買入（小數股，全額投入）
@@ -375,7 +354,6 @@ def run_dca(
                     if qty > 0:
                         actual_cost = buy_events[date]
                         shares += qty
-                        share_events.append((date, qty))
                         invested += actual_cost
                         buy_count += 1
                         buy_history.append((date, -actual_cost))
@@ -392,7 +370,7 @@ def run_dca(
     market_value = shares * last_price
     return_rate = (market_value - invested) / invested * 100
     irr = _xirr(buy_history + [(last_date, market_value)])
-    max_dd = _max_drawdown(share_events, close, trading_dates)
+    max_dd = _max_drawdown(close[actual_start:], divs)
     calmar = round(irr / abs(max_dd), 2) if (irr is not None and max_dd and max_dd != 0) else None
 
     return {

@@ -167,10 +167,10 @@ export interface TodayMargin {
 export interface NsfEpisode {
   no: number;
   entry: string;
-  exit: string;
-  amount: number;
-  profit: number;
-  return_pct: number;
+  exit: string | null; // null = 尚未退場（amount／profit／return_pct 也是 null）
+  amount: number | null;
+  profit: number | null;
+  return_pct: number | null;
   entry_close: number | null;
   exit_close: number | null;
   index_pct: number | null;

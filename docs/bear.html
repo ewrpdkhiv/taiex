@@ -66,6 +66,29 @@
       .card-header h2 {
         flex: 1;
       }
+      .export-btn {
+        margin-left: 6px;
+        padding: 3px 10px;
+        font-size: 0.72rem;
+        font-weight: 500;
+        background: transparent;
+        color: var(--ink-2);
+        border: 1px solid var(--rule-strong);
+        border-radius: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .export-btn:hover {
+        background: var(--hover);
+        color: var(--ink);
+        border-color: var(--ink-3);
+      }
+      .exporting {
+        box-shadow: none;
+      }
+      .exporting .export-btn {
+        display: none;
+      }
       .placeholder {
         padding: 36px;
         text-align: center;

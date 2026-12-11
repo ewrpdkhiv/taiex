@@ -1,6 +1,7 @@
 import * as echarts from "echarts";
 import type { DefaultLabelFormatterCallbackParams as CallbackDataParams } from "echarts";
 import { byId } from "./dom";
+import { exportPng } from "./export";
 import {
   addEventBand,
   layoutEventLabels,
@@ -670,6 +671,23 @@ function loadBear() {
       el.textContent = "網路錯誤：" + err;
       el.style.display = "block";
     });
+}
+
+// VIX drawdown 兩張表的「⬇ PNG」按鈕
+for (const id of ["vix-table", "vix-table-40"]) {
+  const card = byId(id).closest<HTMLElement>(".card")!;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "export-btn";
+  btn.textContent = "⬇ PNG";
+  btn.addEventListener("click", () => {
+    const title = card.querySelector("h2")!.textContent!.trim();
+    exportPng(card, `TAIEX_${title}.png`, (el) => {
+      el.querySelector<HTMLElement>(".table-wrap")!.style.overflow = "visible";
+      el.style.width = `${Math.max(el.querySelector("table")!.scrollWidth, 900)}px`;
+    });
+  });
+  card.querySelector(".card-header")!.appendChild(btn);
 }
 
 // HTML 裡的 onclick 會呼叫這些函式，模組內的函式預設不是全域的
