@@ -21,6 +21,7 @@ CSV 格式（從台灣證交所下載）：
 """
 
 import argparse
+import functools
 import sys
 import time
 
@@ -33,6 +34,9 @@ DEFAULT_THRESHOLD = 5.0
 TAIEX_TICKER = "^TWII"
 START_DATE = "1990-01-01"
 TWSE_INDEX_HIST_URL = "https://www.twse.com.tw/indicesReport/MI_5MINS_HIST"
+TWSE_STOCK_DAY_URL = "https://www.twse.com.tw/exchangeReport/STOCK_DAY"
+# 證交所查詢太密會被暫時封鎖 IP（約每 5 秒 3 次），連續查詢至少間隔這麼久
+TWSE_REQUEST_INTERVAL = 2.0
 FINMIND_API_URL = "https://api.finmindtrade.com/api/v4/data"
 TWSE_MARGIN_URL = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
 TWSE_DAILY_QUOTES_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
@@ -332,23 +336,34 @@ def _parse_twse_month_payload(payload: dict) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
+_last_twse_request = 0.0
+
+
+def _twse_get(url: str, params: dict) -> dict:
+    """查詢證交所 API（間隔至少 TWSE_REQUEST_INTERVAL 秒），回傳 JSON。"""
+    import requests  # pylint: disable=import-outside-toplevel
+
+    global _last_twse_request  # pylint: disable=global-statement
+    wait = _last_twse_request + TWSE_REQUEST_INTERVAL - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        resp = requests.get(url, params=params, timeout=15)
+        resp.raise_for_status()
+        return resp.json()
+    finally:
+        _last_twse_request = time.monotonic()
+
+
 def _fetch_twse_month(year: int, month: int, strict: bool = False) -> pd.DataFrame:
     """向 TWSE 官方 API 查詢指定年月的加權股價指數日 OHLC 資料。
 
     網路或格式錯誤時回傳空表、不拋出例外，讓呼叫端可以逐月容錯地補資料；
     strict=True 時改為拋出例外。「查無資料」（例如月初尚未有交易日）兩種模式都回傳空表。
     """
-    import requests  # pylint: disable=import-outside-toplevel
-
     date_str = f"{year:04d}{month:02d}01"
     try:
-        resp = requests.get(
-            TWSE_INDEX_HIST_URL,
-            params={"response": "json", "date": date_str},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        return _parse_twse_month_payload(resp.json())
+        return _parse_twse_month_payload(_twse_get(TWSE_INDEX_HIST_URL, {"response": "json", "date": date_str}))
     except Exception as e:  # noqa: BLE001 - 任何查詢失敗都應該容錯繼續
         if strict:
             raise
@@ -420,6 +435,7 @@ def patch_missing_trading_days(
                 existing_dates.add(date_str)
 
     if overwrite and official:
+        changed = []
         df = df.copy()
         dstr = pd.to_datetime(df["Date"]).dt.strftime("%Y-%m-%d")
         for i, d in zip(df.index, dstr):
@@ -429,8 +445,12 @@ def patch_missing_trading_days(
             for col in ("Open", "High", "Low", "Close"):
                 if col in df.columns and col in row.index and pd.notna(row[col]):
                     if col == "Close" and abs(df.at[i, col] - row[col]) > 0.005:
-                        print(f"🩹 {d} 收盤以 TWSE 為準：{df.at[i, col]:.2f} → {row[col]:.2f}")
+                        changed.append(f"{d} {df.at[i, col]:.2f} → {row[col]:.2f}")
                     df.at[i, col] = row[col]
+        for line in changed[-3:]:
+            print(f"🩹 收盤以 TWSE 為準：{line}")
+        if len(changed) > 3:
+            print(f"🩹 另有 {len(changed) - 3} 天收盤以 TWSE 修正")
 
     if not missing_rows:
         return df
@@ -2260,21 +2280,92 @@ def ytd_return(df: pd.DataFrame) -> dict | None:
     if prior.empty:
         return None
     base = prior.iloc[-1]
+    peak = d.iloc[int(d["Close"].to_numpy().argmax())]
     return {
         "date": pd.Timestamp(last["Date"]).strftime("%Y-%m-%d"),
         "close": round(float(last["Close"]), 2),
         "base_date": pd.Timestamp(base["Date"]).strftime("%Y-%m-%d"),
         "base_close": round(float(base["Close"]), 2),
         "ytd_pct": round((float(last["Close"]) / float(base["Close"]) - 1) * 100, 2),
+        # 相對 df 內最高收盤的回撤（df 需含完整歷史才是「歷史高點」）
+        "peak_date": pd.Timestamp(peak["Date"]).strftime("%Y-%m-%d"),
+        "dd_pct": round((float(last["Close"]) / float(peak["Close"]) - 1) * 100, 2),
     }
 
 
-def _fetch_ytd_history(ticker: str) -> pd.DataFrame:
-    """yfinance 抓去年底起的收盤（auto_adjust=False：已調整分割、未調整股息）。"""
+def _fix_unadjusted_splits(df: pd.DataFrame) -> pd.DataFrame:
+    """把未還原的分割補回來：台股單日漲跌上限 10%，跌超過一半必是分割，依比例調整之前的收盤。
+
+    有 Ref 欄（證交所「收盤 − 漲跌價差」＝當日參考價）時用參考價算比例：分割前後常停牌數天，
+    恢復交易當天的收盤已含停牌期間的行情，只看收盤比會算錯倍數。
+    shortcut: 只處理分割（不處理反分割／合併），日後遇到再補。
+    """
+    d = df.sort_values("Date").reset_index(drop=True)
+    close = d["Close"].astype(float)
+    ref = d["Ref"].astype(float).fillna(close) if "Ref" in d.columns else close
+    prev = close.shift(1)
+    for i in d.index[ref / prev < 0.5]:
+        factor = round(float(prev.iloc[i]) / float(ref.iloc[i]))
+        close.iloc[:i] = close.iloc[:i] / factor
+    return d.assign(Close=close)[["Date", "Close"]]
+
+
+def _parse_twse_stock_payload(payload: dict) -> pd.DataFrame:
+    """解析證交所 STOCK_DAY（個股單月日成交）JSON，回傳 Date、Close、Ref（參考價＝收盤 − 漲跌價差）。"""
+    columns = ["Date", "Close", "Ref"]
+    if payload.get("stat") != "OK" or not payload.get("data"):
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for row in payload["data"]:
+        date = _parse_roc_or_ad_date(row[0])
+        try:
+            close = float(row[6].replace(",", ""))
+        except ValueError:  # 停牌日收盤為 "--"
+            continue
+        try:
+            ref = close - float(row[7].replace(",", "").lstrip("X"))  # 除權息日漲跌價差前綴 X
+        except ValueError:
+            ref = None
+        if date is not None:
+            rows.append({"Date": date, "Close": close, "Ref": ref})
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _fetch_twse_stock_month(code: str, year: int, month: int) -> pd.DataFrame:
+    """查詢證交所個股單月日收盤；失敗回傳空表（呼叫端下次再查）。"""
+    try:
+        return _parse_twse_stock_payload(_twse_get(
+            TWSE_STOCK_DAY_URL, {"response": "json", "date": f"{year:04d}{month:02d}01", "stockNo": code},
+        ))
+    except Exception as e:  # noqa: BLE001 - 單月失敗不中斷
+        print(f"⚠ TWSE {code} {year}-{month:02d} 查詢失敗：{e}")
+        return pd.DataFrame(columns=["Date", "Close", "Ref"])
+
+
+def load_twse_stock_history(code: str, start: pd.Timestamp, fetch=_fetch_twse_stock_month) -> pd.DataFrame:
+    """證交所個股自 start 起的原始日收盤（未還原分割、股息）。
+
+    過去月份快取在 cache/twse_stock/<code>.csv（不會再變動），本月每次重查。
+    """
+    from price_cache import CACHE_DIR  # pylint: disable=import-outside-toplevel
+
+    past = cached_month_fetch(CACHE_DIR / "twse_stock" / f"{code}.csv", fetch=lambda y, m: fetch(code, y, m))
+    now = pd.Timestamp.now()
+    frames = [
+        (fetch(code, p.year, p.month) if (p.year, p.month) == (now.year, now.month) else past(p.year, p.month))
+        for p in pd.period_range(start=start, end=now, freq="M")
+    ]
+    frames = [f for f in frames if not f.empty]
+    if not frames:
+        return pd.DataFrame(columns=["Date", "Close", "Ref"])
+    return pd.concat(frames, ignore_index=True).assign(Date=lambda x: pd.to_datetime(x["Date"]))
+
+
+def _fetch_yahoo_close(ticker: str) -> pd.DataFrame:
+    """yfinance 抓全部歷史收盤（auto_adjust=False：已調整分割、未調整股息）。"""
     import yfinance as yf  # pylint: disable=import-outside-toplevel
 
-    start = f"{pd.Timestamp.now().year - 1}-12-01"
-    hist = yf.Ticker(ticker).history(start=start, auto_adjust=False)
+    hist = yf.Ticker(ticker).history(period="max", auto_adjust=False)
     if hist.empty:
         return pd.DataFrame(columns=["Date", "Close"])
     if isinstance(hist.index, pd.DatetimeIndex) and hist.index.tz is not None:
@@ -2283,7 +2374,29 @@ def _fetch_ytd_history(ticker: str) -> pd.DataFrame:
     out.index.name = "Date"
     from price_cache import settled  # pylint: disable=import-outside-toplevel
 
-    return settled(out.reset_index(), ticker)
+    return _fix_unadjusted_splits(settled(out.reset_index(), ticker))
+
+
+@functools.cache
+def _fetch_ytd_history(ticker: str) -> pd.DataFrame:
+    """台股 ETF 全部歷史收盤（價格報酬，已還原分割、未還原股息）：證交所為主，Yahoo 為輔。
+
+    Yahoo 提供上市日（決定從哪個月開始查證交所）與證交所尚未公布的最新幾天；
+    證交所查不到任何資料時整段改用 Yahoo。
+    """
+    try:
+        yahoo = _fetch_yahoo_close(ticker)
+    except Exception as e:  # noqa: BLE001 - Yahoo 只是輔助
+        print(f"⚠ {ticker} Yahoo 資料失敗：{e}")
+        yahoo = pd.DataFrame(columns=["Date", "Close"])
+    start = pd.Timestamp(yahoo["Date"].min()) if not yahoo.empty else pd.Timestamp("2003-06-01")
+    twse = load_twse_stock_history(ticker.split(".")[0], start)
+    if twse.empty:
+        print(f"⚠ {ticker} 證交所無資料，改用 Yahoo")
+        return yahoo
+    out = _fix_unadjusted_splits(twse)
+    newer = yahoo[yahoo["Date"] > out["Date"].max()]
+    return pd.concat([out, newer[["Date", "Close"]]], ignore_index=True)
 
 
 def load_ytd_returns(index_df: pd.DataFrame, fetch=_fetch_ytd_history) -> list[dict]:

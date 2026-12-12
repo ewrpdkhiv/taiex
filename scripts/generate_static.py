@@ -15,7 +15,6 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from dca import _load_ticker_history as dca_load_ticker_history
 from dca import load_all_histories as dca_load_all_histories
 from dca import run_all as dca_run_all
 from dca import run_dip_buy_comparison as dca_run_dip_buy_comparison
@@ -45,6 +44,7 @@ from taiex_big_drops import (
     load_leveraged_margin,
     index_monthly,
     margin_monthly,
+    _fetch_ytd_history,
     load_ytd_returns,
     nsf_episodes,
     find_top_foreign_net_buys,
@@ -173,11 +173,13 @@ def _fetch_recent_month(year: int, month: int) -> pd.DataFrame:
 
 
 def _patch_ohlc(df: pd.DataFrame) -> pd.DataFrame:
-    """用 TWSE 補 yfinance 缺漏的交易日：1999～2000 補行上班日，近期再以 TWSE 官方值補缺漏並覆蓋（yfinance 常晚一兩天才有最新收盤，最新一天還可能是盤中快照）。"""
-    history = cached_month_fetch(CACHE_DIR / "index" / "TWSE_1999_2000.csv")
-    df = patch_missing_trading_days(df, fetch_month=history)
+    """以 TWSE 官方值為準：1999 起補 yfinance 缺漏的交易日並覆蓋其數值；近期 45 天每次重查（yfinance 常晚一兩天才有最新收盤，最新一天還可能是盤中快照）。"""
     now = datetime.now(_TW)
     recent_start = (now - pd.Timedelta(days=45)).strftime("%Y-%m-01")
+    # 1999 起的歷史月份以 TWSE 為準（月資料快取，不會再變動）；之前只有 Yahoo
+    history = cached_month_fetch(CACHE_DIR / "index" / "TWSE_history.csv")
+    hist_end = (pd.Timestamp(recent_start) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    df = patch_missing_trading_days(df, start="1999-01-01", end=hist_end, fetch_month=history, overwrite=True)
     return patch_missing_trading_days(
         df, start=recent_start, end=now.strftime("%Y-%m-%d"), overwrite=True, fetch_month=_fetch_recent_month,
     )
@@ -262,7 +264,7 @@ def generate_data() -> None:
     etfs = {}
     for code in ("0050", "00631L"):
         try:
-            etfs[code] = dca_load_ticker_history(f"{code}.TW")[0]
+            etfs[code] = _fetch_ytd_history(f"{code}.TW")
         except Exception as exc:  # noqa: BLE001 - ETF 失敗只少一欄價格
             print(f"⚠ 同點位 {code} 價格失敗：{exc}")
     payload["same_level"] = index_same_level(df, etfs)

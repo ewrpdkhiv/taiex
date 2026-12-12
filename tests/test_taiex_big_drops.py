@@ -36,6 +36,8 @@ from taiex_big_drops import (
     load_latest_margin,
     load_margin_maintenance,
     load_margin_history,
+    _fix_unadjusted_splits,
+    _parse_twse_stock_payload,
     load_ytd_returns,
     index_monthly,
     margin_monthly,
@@ -1034,6 +1036,46 @@ class TestYtd:
         assert r is not None
         assert r["base_date"] == "2025-12-31" and r["base_close"] == 100.0
         assert r["ytd_pct"] == pytest.approx(20.0) and r["date"] == "2026-02-02"
+
+    def test_drawdown_from_peak(self):
+        df = self._df()
+        df.loc[len(df)] = [pd.Timestamp("2026-03-02"), 90.0]
+        r = ytd_return(df)
+        assert r is not None and r["peak_date"] == "2026-02-02"
+        assert r["dd_pct"] == pytest.approx(-25.0)
+        assert ytd_return(self._df())["dd_pct"] == 0  # type: ignore[index]
+
+    def test_fix_unadjusted_split(self):
+        df = pd.DataFrame({
+            "Date": pd.to_datetime(["2025-05-29", "2025-05-30", "2025-06-02", "2025-06-03"]),
+            "Close": [700.0, 721.0, 105.0, 110.0],  # 1 拆 7，分割前未還原
+        })
+        assert _fix_unadjusted_splits(df)["Close"].tolist() == pytest.approx([100.0, 103.0, 105.0, 110.0])
+
+    def test_split_factor_uses_reference_price(self):
+        # 00663L：6/3 收 170.15，停牌到 6/11 收 27.57（漲 3.27）→ 參考價 24.30，1 拆 7
+        df = _parse_twse_stock_payload({"stat": "OK", "data": [
+            ["114/06/03", "", "", "", "", "", "170.15", "+2.30", "", ""],
+            ["114/06/04", "", "", "", "", "", "--", " 0.00", "", ""],
+            ["114/06/11", "", "", "", "", "", "27.57", "+3.27", "", "**"],
+            ["114/06/12", "", "", "", "", "", "27.00", "X-0.57", "", ""],
+        ]})
+        assert len(df) == 3
+        out = _fix_unadjusted_splits(df)
+        assert out["Close"].tolist() == pytest.approx([170.15 / 7, 27.57, 27.00])
+
+    def test_twse_primary_yahoo_fills_latest(self, monkeypatch):
+        import taiex_big_drops as t
+
+        yahoo = pd.DataFrame({"Date": pd.to_datetime(["2026-12-10", "2026-12-11"]), "Close": [9.0, 9.9]})
+        twse = pd.DataFrame({"Date": pd.to_datetime(["2026-12-10"]), "Close": [10.0], "Ref": [10.0]})
+        monkeypatch.setattr(t, "_fetch_yahoo_close", lambda tk: yahoo)
+        monkeypatch.setattr(t, "load_twse_stock_history", lambda code, start: twse)
+        t._fetch_ytd_history.cache_clear()
+        try:
+            assert t._fetch_ytd_history("X.TW")["Close"].tolist() == [10.0, 9.9]
+        finally:
+            t._fetch_ytd_history.cache_clear()
 
     def test_none_without_prior_year(self):
         df = self._df()

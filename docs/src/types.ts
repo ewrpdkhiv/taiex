@@ -200,6 +200,8 @@ export interface YtdRow {
   base_date: string;
   base_close: number;
   ytd_pct: number;
+  peak_date?: string;
+  dd_pct?: number;
 }
 
 export interface LeveragedMargin {

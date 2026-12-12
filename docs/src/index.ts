@@ -702,13 +702,14 @@ function renderTodayMargin(margin: TodayMargin | null | undefined) {
   const hasStreak = !!margin.streak;
   const sl = margin.same_level;
   const slRow = (label: string, x: { date: string; balance: number; close?: number } | null | undefined) =>
-    `<tr><td class="left">${label}</td><td>${x ? `${x.date}<br><span class="today-total">餘額 ${fmt2(x.balance)}${x.close != null ? `<br>大盤 ${fmt2(x.close)}` : ""}</span>` : "—"}</td></tr>`;
+    `<tr><td>${label}${x ? `<br><span class="today-total">${x.date}${x.date !== margin.date ? `<br>${daysAgo(margin.date, x.date)}` : ""}</span>` : ""}</td>
+      <td>${x ? fmt2(x.balance) : "—"}</td><td>${x?.close != null ? Math.round(x.close).toLocaleString() : "—"}</td></tr>`;
   const sameLevelHtml = sl
-    ? `<table>
-        <thead><tr><th>${sl.count.toLocaleString()} 個交易日餘額相近</th><th>日期（億元／點）</th></tr></thead>
+    ? `<table class="samelevel">
+        <thead><tr><th></th><th>餘額</th><th>大盤</th></tr></thead>
         <tbody>${sl.today ? slRow("今日", sl.today) : ""}${slRow("最近一次", sl.latest)}${slRow("最早一次", sl.earliest)}</tbody>
       </table>
-      <div class="today-note">餘額在 ±1% 內算相近，歷史比對不含今日</div>`
+      <div class="today-note">共 ${sl.count.toLocaleString()} 個交易日餘額在 ±1% 內（億元），不含今日</div>`
     : "";
   el.innerHTML = `
     <div class="today-head"><span>融資${word}</span><b>${margin.date}</b></div>
@@ -753,6 +754,12 @@ function renderTodayMaintenance(maint: TodayMaintenance | null | undefined) {
   addCardExport(el, "融資維持率", maint.date);
 }
 
+// 相對 base 日期的「N 天前」（日曆天）
+function daysAgo(base: string, d: string): string {
+  const days = Math.round((Date.parse(base) - Date.parse(d)) / 86400000);
+  return `${days.toLocaleString()} 天前`;
+}
+
 // 目前指數點位在歷史上出現過的最近／最早日期
 function renderSameLevel(s: SameLevel | null | undefined) {
   const el = byId("today-samelevel");
@@ -762,10 +769,7 @@ function renderSameLevel(s: SameLevel | null | undefined) {
   }
   el.style.display = "";
   // 一個時間點一列；四欄要放進約 220px 的卡片，指數取整數（上方大字有小數）
-  const ago = (d: string) => {
-    const days = Math.round((Date.parse(s.date) - Date.parse(d)) / 86400000);
-    return `${days.toLocaleString()} 天前`;
-  };
+  const ago = (d: string) => daysAgo(s.date, d);
   // 只標在今日列：今日相對「最早一次」的漲跌幅；缺價格時不顯示
   const diff = (now: number | null | undefined, then: number | null | undefined) => {
     if (now == null || !then) return "";
@@ -857,17 +861,20 @@ function renderYtd(list: YtdRow[] | undefined) {
       const sign = r.ytd_pct > 0 ? "+" : r.ytd_pct < 0 ? "−" : "";
       return `<tr><td class="left">${r.code}<br><span class="today-total">${r.name}</span></td>
         <td>${fmt2(r.close)}</td>
-        <td class="${dir}"><b>${sign}${Math.abs(r.ytd_pct).toFixed(2)}%</b></td></tr>`;
+        <td class="${dir}"><b>${sign}${Math.abs(r.ytd_pct).toFixed(2)}%</b></td>
+        <td class="${r.dd_pct ? "drop" : ""}" title="${r.peak_date ? `高點 ${r.peak_date}` : ""}">${
+          r.dd_pct == null ? "—" : r.dd_pct ? `−${Math.abs(r.dd_pct).toFixed(2)}%` : "新高"
+        }</td></tr>`;
     })
     .join("");
   const year = list[0].date.slice(0, 4);
   el.innerHTML = `
     <div class="today-head"><span>${year} YTD</span><b>${list[0].date}</b></div>
     <table>
-      <thead><tr><th>標的</th><th>收盤</th><th>YTD</th></tr></thead>
+      <thead><tr><th>標的</th><th>收盤</th><th>YTD</th><th>回撤</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <div class="today-note">相對去年最後一個交易日收盤；價格報酬，不含股息</div>`;
+    <div class="today-note">相對去年最後一個交易日收盤；回撤＝距歷史最高收盤（滑鼠移上看高點日期）；價格報酬，不含股息</div>`;
   addCardExport(el, "YTD", list[0].date);
 }
 

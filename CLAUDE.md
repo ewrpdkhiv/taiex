@@ -133,7 +133,8 @@ workflow 觸發條件：push 到 `main` 與手動 `workflow_dispatch`。workflow
 
 - **盤中價不入快取**：`price_cache.settled()` 丟掉空值與尚未收盤的當日列（台股 14:00、美股 16:30 後才算定案）；新增 Yahoo 資料來源要套用
 - **民國年解析**：CSV 日期年份 < 200 時自動加 1911（`_parse_roc_or_ad_date()`）
-- **TWSE 歷史補齊快取**：1999～2000 的證交所月資料由 `cached_month_fetch()` 快取於 `cache/index/TWSE_1999_2000.csv`（查詢失敗的月份不寫入，下次再查；要重抓就刪掉檔案）；近期區間每次都重新查詢。「🩹 補齊」訊息每次仍會出現，因為合併是在記憶體中進行
+- **資料來源以證交所為主、Yahoo 為輔**：加權指數 1999 起每月以 TWSE（`MI_5MINS_HIST`）補缺漏交易日並覆蓋 Yahoo 數值（`_patch_ohlc()`），1999 前只有 Yahoo；歷史月份由 `cached_month_fetch()` 快取於 `cache/index/TWSE_history.csv`（查詢失敗的月份不寫入，該月暫用 Yahoo、下次再查；要重抓就刪掉檔案），近 45 天每次重新查詢。所有證交所查詢經 `_twse_get()` 限速（`TWSE_REQUEST_INTERVAL` 2 秒，查太密會被封 IP），首次無快取時要跑數十分鐘。「🩹 補齊」訊息每次仍會出現，因為合併是在記憶體中進行
+- **YTD／同點位 ETF 價格**：`_fetch_ytd_history()` 以證交所個股日收盤（`STOCK_DAY`，`load_twse_stock_history()`，過去月份快取於 `cache/twse_stock/<代號>.csv`）為主，Yahoo 只提供上市日與證交所尚未公布的最新幾天；分割由 `_fix_unadjusted_splits()` 自行還原（參考價＝收盤 − 漲跌價差，跌破前收一半視為分割；Yahoo 的 00663L 分割日期標錯過）。價格報酬，不還原股息。DCA 仍用 Yahoo
 - **DCA 股價快取的分割偵測**：Yahoo 遇到分割／配股會回溯調整整段歷史。增量更新時若重疊日期收盤價比值的中位數偏離超過 0.5%（`_price_basis_changed()`），`_load_ticker_history()` 會改抓全部歷史覆寫快取；重抓失敗或不完整時沿用舊快取。已經混到兩種基準的快取偵測不到，要刪掉檔案重抓
 - **KNOWN_EVENTS**：`dict[str, str]` 儲存歷史重大事件說明（鍵為 `YYYY-MM-DD`），`generate_static.py` 的 `_df_to_records()` 自動標注
 - **K 線事件帶**：`docs/src/kline-events.ts`（兩頁共用）的 `addEventBand()` 在 K 線區與 VIX 區之間加一條事件帶（會改寫 option 的 grid 版面），短名稱色塊最多 3 排，依「點開的那天 > 當日漲跌幅」排位，放不下的只畫小圓點；K 線區只留淡虛線對位；縮放／拖動時由 `layoutEventLabels()` 重新排版
