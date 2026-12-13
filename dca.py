@@ -181,6 +181,9 @@ def _merge_extra_buys(
 def _load_ticker_history(ticker: str) -> tuple[pd.DataFrame, float | None]:
     """回傳 (完整歷史 DataFrame[Date, Close, Dividends], market_cap)。
 
+    台股（.TW／.TWO）最後改用 tw_official 的證交所／櫃買資料（2010 起），Yahoo 只補 2010 以前與最新幾天；
+    下面的 Yahoo 快取照舊維護，當作輔助來源。
+
     歷史資料快取在 cache/dca/<ticker>.csv：無快取時抓全部可取得歷史，
     有快取則只抓「快取最後日期 - OVERLAP_DAYS」之後的增量資料並合併回快取；
     若重疊日期的收盤價對不上（分割／配股後 Yahoo 回溯調整），改抓全部歷史覆寫快取。
@@ -244,6 +247,13 @@ def _load_ticker_history(ticker: str) -> tuple[pd.DataFrame, float | None]:
         except Exception:
             market_cap = None
 
+    if ticker.endswith((".TW", ".TWO")):
+        from tw_official import official_dca_history  # pylint: disable=import-outside-toplevel
+
+        try:
+            combined = official_dca_history(ticker, combined)
+        except Exception as exc:  # noqa: BLE001 - 官方資料失敗就沿用 Yahoo
+            print(f"⚠ {ticker} 官方資料處理失敗，沿用 Yahoo：{exc}")
     return combined, market_cap
 
 

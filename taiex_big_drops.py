@@ -2342,14 +2342,16 @@ def _fetch_twse_stock_month(code: str, year: int, month: int) -> pd.DataFrame:
         return pd.DataFrame(columns=["Date", "Close", "Ref"])
 
 
-def load_twse_stock_history(code: str, start: pd.Timestamp, fetch=_fetch_twse_stock_month) -> pd.DataFrame:
-    """證交所個股自 start 起的原始日收盤（未還原分割、股息）。
+def load_twse_stock_history(
+    code: str, start: pd.Timestamp, fetch=_fetch_twse_stock_month, subdir: str = "twse_stock",
+) -> pd.DataFrame:
+    """證交所（或傳入櫃買的 fetch）個股自 start 起的原始日收盤（未還原分割、股息）。
 
-    過去月份快取在 cache/twse_stock/<code>.csv（不會再變動），本月每次重查。
+    過去月份快取在 cache/<subdir>/<code>.csv（不會再變動），本月每次重查。
     """
     from price_cache import CACHE_DIR  # pylint: disable=import-outside-toplevel
 
-    past = cached_month_fetch(CACHE_DIR / "twse_stock" / f"{code}.csv", fetch=lambda y, m: fetch(code, y, m))
+    past = cached_month_fetch(CACHE_DIR / subdir / f"{code}.csv", fetch=lambda y, m: fetch(code, y, m))
     now = pd.Timestamp.now()
     frames = [
         (fetch(code, p.year, p.month) if (p.year, p.month) == (now.year, now.month) else past(p.year, p.month))
