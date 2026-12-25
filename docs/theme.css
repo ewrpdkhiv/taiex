@@ -393,6 +393,35 @@ tbody tr:hover td {
   cursor: default;
 }
 
+/* ── 匯出 PNG 按鈕；.exporting 是 export.ts 截圖用的畫面外複本 ── */
+.export-btn {
+  margin-left: 6px;
+  padding: 3px 10px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  background: transparent;
+  color: var(--ink-2);
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.export-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+.exporting {
+  box-shadow: none;
+}
+.exporting .export-btn {
+  display: none;
+}
+
 /* ── K 線圖面板 ── */
 .chart-panel-header {
   background: var(--surface-2);

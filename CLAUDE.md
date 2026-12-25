@@ -121,7 +121,7 @@ K 線圖使用 ECharts 5，PNG 匯出使用 html2canvas；兩者從 npm 安裝�
 
 ### 自動更新：[.github/workflows/update-data.yml](.github/workflows/update-data.yml)
 
-排程改由**本機**負責（GitHub cron 不穩）：[scripts/local_update.sh](scripts/local_update.sh) 在獨立的 clone（`~/.local/share/taiex-publish`，首次執行自動建立）裡執行 `generate_static.py`、commit 並 push 到 `main`，push 觸發此 workflow 建置並部署。因此**程式改動要 push 到 `main` 才會影響每日資料**，開發目錄也要 `git pull` 才看得到新資料。部分資料產生失敗時仍推送成功的部分，並跳桌面通知；紀錄在 `~/.local/state/taiex-update.log`。本機 crontab（台灣時間，週一至週五 06:00～22:00 每小時整點，每天 17 次；六日與夜間不更新）：
+排程改由**本機**負責（GitHub cron 不穩）：[scripts/local_update.sh](scripts/local_update.sh) 在獨立的 clone（`~/.local/share/taiex-publish`，首次執行自動建立）裡執行 `generate_static.py`、commit 並 push 到 `main`，push 觸發此 workflow 建置並部署。因此**程式改動要 push 到 `main` 才會影響每日資料**，開發目錄也要 `git pull` 才看得到新資料。`docs/data/` 每輪都 commit，`cache/` 一天只在 22 點那輪 commit（或設 `TAIEX_COMMIT_CACHE=1`），其餘時間改動留在該 clone 的工作目錄給下一輪用（pull 前自行 stash，放回時衝突就改用遠端版本），最後跑 `git gc --auto`。部分資料產生失敗時仍推送成功的部分，並跳桌面通知；紀錄在 `~/.local/state/taiex-update.log`。本機 crontab（台灣時間，週一至週五 06:00～22:00 每小時整點，每天 17 次；六日與夜間不更新）：
 
 ```cron
 0 6-22 * * 1-5 /home/cjkc/下載/0整理/project_ai/taiex/scripts/local_update.sh >> /tmp/taiex-update.log 2>&1

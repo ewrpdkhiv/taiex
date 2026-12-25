@@ -452,8 +452,8 @@
         color: var(--down);
       }
 
-      .sort-btn,
-      .export-btn {
+      .sort-btn {
+        margin-left: auto;
         padding: 3px 10px;
         font-size: 0.72rem;
         font-weight: 500;
@@ -468,25 +468,12 @@
           color 0.15s,
           border-color 0.15s;
       }
-      .sort-btn {
-        margin-left: auto;
-      }
-      .export-btn {
-        margin-left: 6px;
-      }
-      .sort-btn:hover,
-      .export-btn:hover {
+      .sort-btn:hover {
         background: var(--hover);
         color: var(--ink);
         border-color: var(--ink-3);
       }
 
-      .exporting {
-        box-shadow: none;
-      }
-      .exporting .export-btn {
-        display: none;
-      }
       .exporting .today-streak-btn {
         border-bottom: none;
       }

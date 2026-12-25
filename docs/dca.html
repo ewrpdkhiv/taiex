@@ -419,28 +419,10 @@
         }
       }
       .export-btn {
-        padding: 3px 10px;
-        font-size: 0.72rem;
-        font-weight: 500;
-        font-family: inherit;
-        background: transparent;
-        color: var(--ink-2);
-        border: 1px solid var(--rule-strong);
-        border-radius: 6px;
-        cursor: pointer;
-        white-space: nowrap;
         vertical-align: middle;
         margin-left: 8px;
       }
-      .export-btn:hover {
-        background: var(--hover);
-        color: var(--ink);
-        border-color: var(--ink-3);
-      }
-      /* 匯出 PNG 用的複本（見 export.ts）：不顯示按鈕、不換行、取消 sticky */
-      .exporting .export-btn {
-        display: none;
-      }
+      /* 匯出 PNG 用的複本（見 export.ts）：不換行、取消 sticky */
       .exporting td,
       .exporting th {
         white-space: nowrap !important;
