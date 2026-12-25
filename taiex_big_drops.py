@@ -2088,6 +2088,74 @@ def analyze_fed_returns(
     return {"sample_size": len(picked), "horizons": horizon_stats}
 
 
+# ── 聖誕節前買進 ──────────────────────────────────────────────────────────────
+
+
+def analyze_christmas_returns(
+    df: pd.DataFrame,
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
+) -> dict:
+    """統計「聖誕節（12/25）前一個交易日收盤買進、之後第 N 個交易日收盤賣出」的報酬與勝率。
+
+    台股聖誕節照常開盤，所以買進日 = 每年 12/25 之前（不含當天）最後一個交易日，
+    賣出日 = 買進日後第 N 個交易日（N=1 即 12/25 當天或之後第一個交易日）。
+    資料未涵蓋該年 12/25 之前，或賣出日尚未到來時，該年不列入該 N 的樣本。
+
+    Returns:
+        {"sample_size": int, "horizons": [
+            {"days": int, "avg_return_pct": float, "median_return_pct": float,
+             "win_rate_pct": float, "sample_size": int,
+             "events": [{"date": str（買進日）, "sell_date": str,
+                         "buy_close": float, "sell_close": float,
+                         "return_pct": float}, ...]}
+            | {"days": int, "sample_size": 0}
+        ]}
+    """
+    d = df.dropna(subset=["Close"]).sort_values("Date").reset_index(drop=True)
+    dates = pd.to_datetime(d["Date"])
+    closes = d["Close"].to_numpy()
+    n = len(d)
+    if n == 0:
+        return {"sample_size": 0, "horizons": [{"days": h, "sample_size": 0} for h in horizons]}
+
+    buys: list[int] = []
+    for year in range(dates.iloc[0].year, dates.iloc[-1].year + 1):
+        xmas = pd.Timestamp(year=year, month=12, day=25)
+        before = dates.index[(dates < xmas) & (dates.dt.year == year)]
+        # 資料起點在該年 12 月中旬之後的話，前一個交易日可能不是真正的聖誕前一天
+        if before.empty or (xmas - dates[int(before[-1])]).days > 7:
+            continue
+        buys.append(int(before[-1]))
+
+    horizon_stats = []
+    for h in horizons:
+        events = [
+            {
+                "date": dates[i].strftime("%Y-%m-%d"),
+                "sell_date": dates[i + h].strftime("%Y-%m-%d"),
+                "buy_close": round(float(closes[i]), 2),
+                "sell_close": round(float(closes[i + h]), 2),
+                "return_pct": round(float((closes[i + h] - closes[i]) / closes[i] * 100), 2),
+            }
+            for i in buys
+            if i + h < n
+        ]
+        if events:
+            s_ret = pd.Series([e["return_pct"] for e in events])
+            horizon_stats.append({
+                "days": h,
+                "avg_return_pct": round(float(s_ret.mean()), 2),
+                "median_return_pct": round(float(s_ret.median()), 2),
+                "win_rate_pct": round(float((s_ret > 0).mean() * 100), 2),
+                "sample_size": len(events),
+                "events": events,
+            })
+        else:
+            horizon_stats.append({"days": h, "sample_size": 0})
+
+    return {"sample_size": len(buys), "horizons": horizon_stats}
+
+
 # ── 距離熊市 ──────────────────────────────────────────────────────────────────
 
 

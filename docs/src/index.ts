@@ -15,6 +15,7 @@ import { chartTheme } from "./theme";
 import { exportPng } from "./export";
 import type {
   Bear,
+  ChristmasEvent,
   BearData,
   DayRecord,
   InstitutionKey,
@@ -260,6 +261,16 @@ function holidayDetailRow(ev: HolidayEvent) {
   </tr>`;
 }
 
+// 聖誕節前買進明細列：買進日、賣出日（附收盤）、報酬
+function christmasDetailRow(ev: ChristmasEvent) {
+  const cls = ev.return_pct >= 0 ? "gain" : "drop";
+  return `<tr>
+    <td class="left date">${ev.date}（${ev.buy_close.toFixed(2)}）</td>
+    <td class="date">${ev.sell_date}（${ev.sell_close.toFixed(2)}）</td>
+    <td class="${cls}">${ev.return_pct.toFixed(2)}%</td>
+  </tr>`;
+}
+
 // ── 大跌後 / 跌破均線後表現統計：共用渲染邏輯 ──
 interface StatsPanel {
   tbodyId: string;
@@ -276,7 +287,7 @@ interface StatsPanel {
   badgeText(s: Stats): string;
   detailInfo(days: number, count: number): string;
   /* 方法語法：節日面板的事件是 HolidayEvent，由 getStats 對應的資料保證 */
-  detailRow?(ev: HolidayEvent): string;
+  detailRow?(ev: HolidayEvent | ChristmasEvent): string;
 }
 
 function vixPanel(level: 30 | 40): StatsPanel {
@@ -333,6 +344,18 @@ function fedPanel(key: string, field: "fed_hike_stats" | "fed_cut_stats", word: 
 const STATS_PANELS: Record<string, StatsPanel> = {
   "fed-hike": fedPanel("fed-hike", "fed_hike_stats", "升息"),
   "fed-cut": fedPanel("fed-cut", "fed_cut_stats", "降息"),
+  christmas: {
+    tbodyId: "t-christmas-stats",
+    badgeId: "christmas-badge",
+    detailId: "christmas-detail",
+    detailInfoId: "christmas-detail-info",
+    detailTbodyId: "t-christmas-detail",
+    getStats: (data) => data?.christmas_stats,
+    badgeText: (s) => `聖誕節前一個交易日收盤買進（${s.sample_size} 年）`,
+    detailInfo: (days, count) =>
+      `聖誕節前買進之後第 ${days} 個交易日收盤賣出的個別報酬（共 ${count} 年）`,
+    detailRow: christmasDetailRow,
+  },
   "post-drop": {
     tbodyId: "t-post-drop-stats",
     badgeId: "post-drop-badge",
@@ -431,6 +454,13 @@ function renderStatsPanel(panelKey: string, stats: Stats | undefined) {
     .join("");
 }
 
+// 統計分析頂端的分類按鈕：捲動到對應分組（不改網址 hash，避免和分頁切換衝突）
+document.addEventListener("click", (e) => {
+  const btn = (e.target as Element).closest<HTMLElement>(".stats-nav button[data-target]");
+  if (!btn) return;
+  byId(btn.dataset.target!).scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
 const _activeStatsRow: Record<string, HTMLElement | null> = {};
 
 document.addEventListener("click", (e) => {
@@ -470,7 +500,7 @@ function openStatsDetail(panelKey: string, days: number) {
   const extraCls = cfg.extraFieldCls || "drop";
   byId(cfg.detailTbodyId).innerHTML = rows
     .map((ev) => {
-      if (cfg.detailRow) return cfg.detailRow(ev as HolidayEvent);
+      if (cfg.detailRow) return cfg.detailRow(ev as HolidayEvent | ChristmasEvent);
       const post = ev as PostEvent;
       const extra = cfg.extraField ? post[cfg.extraField] : undefined;
       const cls = post.return_pct >= 0 ? "gain" : "drop";

@@ -30,6 +30,7 @@ from taiex_big_drops import (
     analyze_bear_market_distance,
     analyze_post_vix_returns,
     analyze_vix_spikes,
+    analyze_christmas_returns,
     analyze_fed_returns,
     analyze_holiday_returns,
     analyze_ma_touch_returns,
@@ -294,6 +295,7 @@ def generate_data() -> None:
     payload["dragon_boat_stats"] = analyze_holiday_returns(df, DRAGON_BOAT_DATES)
     payload["fed_hike_stats"] = analyze_fed_returns(df, "hike")
     payload["fed_cut_stats"] = analyze_fed_returns(df, "cut")
+    payload["christmas_stats"] = analyze_christmas_returns(df)
     payload["streaks"] = find_longest_streaks(df)
     payload["data_start"] = pd.Timestamp(df["Date"].min()).strftime("%Y-%m-%d")
 

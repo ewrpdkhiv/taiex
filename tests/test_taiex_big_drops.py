@@ -15,6 +15,7 @@ from taiex_big_drops import (
     analyze_bear_market_distance,
     analyze_post_vix_returns,
     analyze_vix_spikes,
+    analyze_christmas_returns,
     analyze_fed_returns,
     analyze_holiday_returns,
     analyze_ma_touch_returns,
@@ -1203,3 +1204,47 @@ class TestAnalyzeFedReturns:
     def test_horizon_beyond_data_has_no_sample(self):
         result = analyze_fed_returns(self._make_df(), "cut", (("2020-03-15", -100),), (5,))
         assert result["horizons"][0] == {"days": 5, "sample_size": 0}
+
+
+# ── analyze_christmas_returns ───────────────────────────────────────────
+
+
+class TestAnalyzeChristmasReturns:
+    def _make_df(self):
+        # 2021-12-25 是週六：買進日為 12/24（週五）；2022-12-25 是週日：買進日為 12/23
+        dates = pd.to_datetime([
+            "2021-12-23", "2021-12-24", "2021-12-27", "2021-12-28",
+            "2022-12-23", "2022-12-26", "2022-12-27",
+        ])
+        return pd.DataFrame({"Date": dates, "Close": [90, 100, 110, 95, 200, 190, 220]})
+
+    def test_buy_on_last_trading_day_before_christmas(self):
+        result = analyze_christmas_returns(self._make_df(), horizons=(1, 2))
+        assert result["sample_size"] == 2
+        h1, h2 = result["horizons"]
+        assert [e["date"] for e in h1["events"]] == ["2021-12-24", "2022-12-23"]
+        assert h1["events"][0] == {
+            "date": "2021-12-24", "sell_date": "2021-12-27",
+            "buy_close": 100.0, "sell_close": 110.0, "return_pct": pytest.approx(10.0),
+        }
+        assert h1["events"][1]["return_pct"] == pytest.approx(-5.0)
+        assert h2["events"][1]["return_pct"] == pytest.approx(10.0)
+        assert h1["win_rate_pct"] == pytest.approx(50.0)
+
+    def test_trading_on_christmas_day_is_sell_not_buy(self):
+        # 12/25 有開盤時不會被當成買進日
+        dates = pd.to_datetime(["2023-12-22", "2023-12-25", "2023-12-26"])
+        df = pd.DataFrame({"Date": dates, "Close": [100, 105, 110]})
+        ev = analyze_christmas_returns(df, horizons=(1,))["horizons"][0]["events"]
+        assert ev == [{
+            "date": "2023-12-22", "sell_date": "2023-12-25",
+            "buy_close": 100.0, "sell_close": 105.0, "return_pct": pytest.approx(5.0),
+        }]
+
+    def test_horizon_beyond_data_and_missing_december(self):
+        # 資料只有年初（沒有 12 月），以及聖誕前買進後還沒有賣出日
+        dates = pd.to_datetime(["2024-01-02", "2024-12-24"])
+        df = pd.DataFrame({"Date": dates, "Close": [100, 100]})
+        result = analyze_christmas_returns(df, horizons=(1,))
+        assert result["sample_size"] == 1
+        assert result["horizons"][0] == {"days": 1, "sample_size": 0}

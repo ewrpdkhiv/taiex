@@ -513,6 +513,41 @@
         background: var(--accent-soft) !important;
       }
 
+      /* 統計分析：分類快速跳轉與分組標題 */
+      .stats-nav {
+        max-width: 860px;
+        margin: 12px auto 0;
+        padding: 0 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .stats-nav button {
+        font-size: 0.8rem;
+        padding: 4px 12px;
+        border-radius: 999px;
+        border: 1px solid var(--accent-line);
+        background: var(--accent-soft);
+        color: var(--accent);
+        cursor: pointer;
+      }
+      .stats-nav button:hover {
+        background: var(--accent);
+        color: var(--surface);
+      }
+      .stats-group {
+        scroll-margin-top: 64px;
+      }
+      .stats-group-title {
+        max-width: 860px;
+        margin: 28px auto 0;
+        padding: 0 16px 6px;
+        font-family: var(--font-serif);
+        font-size: 1.05rem;
+        color: var(--ink-2);
+        border-bottom: 1px solid var(--rule-strong);
+      }
+
       /* 統計明細面板（點擊列後由 JS 顯示） */
       .card > div[id$="-detail"] {
         display: none;
@@ -679,8 +714,19 @@
 
     <div id="error-banner"></div>
 
-    <!-- 統計分析面板：大跌後表現統計、連續漲跌天數排行 -->
+    <!-- 統計分析面板：依分類分組（大漲大跌、VIX、均線、節日、Fed、連續漲跌），頂端為分類快速跳轉 -->
     <div id="panel-stats" class="tab-panel">
+      <nav class="stats-nav" aria-label="統計分類">
+        <button type="button" data-target="stats-group-move">大漲大跌後</button>
+        <button type="button" data-target="stats-group-vix">VIX 恐慌指數</button>
+        <button type="button" data-target="stats-group-ma">跌破均線</button>
+        <button type="button" data-target="stats-group-holiday">節日</button>
+        <button type="button" data-target="stats-group-fed">Fed 利率決議</button>
+        <button type="button" data-target="stats-group-streak">連續漲跌</button>
+      </nav>
+
+      <section class="stats-group" id="stats-group-move">
+        <h3 class="stats-group-title">大漲大跌後</h3>
       <div class="panel-inner">
         <div class="card" data-color="stats">
           <div class="card-header">
@@ -774,7 +820,10 @@
           </div>
         </div>
       </div>
+      </section>
 
+      <section class="stats-group" id="stats-group-vix">
+        <h3 class="stats-group-title">VIX 恐慌指數</h3>
       <div class="panel-inner">
         <div class="card" data-color="stats">
           <div class="card-header">
@@ -870,7 +919,10 @@
           </div>
         </div>
       </div>
+      </section>
 
+      <section class="stats-group" id="stats-group-ma">
+        <h3 class="stats-group-title">跌破均線</h3>
       <div class="panel-inner">
         <div class="card" data-color="stats">
           <div class="card-header">
@@ -1152,55 +1204,10 @@
           </div>
         </div>
       </div>
+      </section>
 
-      <div class="panel-inner">
-        <div class="card" data-color="stats">
-          <div class="card-header">
-            <h2>中秋連假前買進表現統計</h2>
-            <span class="badge" id="mid-autumn-badge">中秋節</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th class="left">連假後第幾個交易日賣出</th>
-                  <th>平均報酬</th>
-                  <th>中位數報酬</th>
-                  <th>勝率</th>
-                  <th>樣本數</th>
-                </tr>
-              </thead>
-              <tbody id="t-mid-autumn-stats">
-                <tr>
-                  <td colspan="5" class="loading">載入中…</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div id="mid-autumn-detail">
-            <div class="chart-panel-header">
-              <span class="chart-info" id="mid-autumn-detail-info">—</span>
-              <button class="close-btn" onclick="closeStatsDetail('mid-autumn')">
-                ✕ 關閉
-              </button>
-            </div>
-            <div class="table-wrap" id="mid-autumn-detail-body">
-              <table>
-                <thead>
-                  <tr>
-                    <th class="left">中秋連假</th>
-                    <th>買進日（收盤）</th>
-                    <th>賣出日（收盤）</th>
-                    <th>報酬</th>
-                  </tr>
-                </thead>
-                <tbody id="t-mid-autumn-detail"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-
+      <section class="stats-group" id="stats-group-holiday">
+        <h3 class="stats-group-title">節日</h3>
       <div class="panel-inner">
         <div class="card" data-color="stats">
           <div class="card-header">
@@ -1300,6 +1307,104 @@
       <div class="panel-inner">
         <div class="card" data-color="stats">
           <div class="card-header">
+            <h2>中秋連假前買進表現統計</h2>
+            <span class="badge" id="mid-autumn-badge">中秋節</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="left">連假後第幾個交易日賣出</th>
+                  <th>平均報酬</th>
+                  <th>中位數報酬</th>
+                  <th>勝率</th>
+                  <th>樣本數</th>
+                </tr>
+              </thead>
+              <tbody id="t-mid-autumn-stats">
+                <tr>
+                  <td colspan="5" class="loading">載入中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="mid-autumn-detail">
+            <div class="chart-panel-header">
+              <span class="chart-info" id="mid-autumn-detail-info">—</span>
+              <button class="close-btn" onclick="closeStatsDetail('mid-autumn')">
+                ✕ 關閉
+              </button>
+            </div>
+            <div class="table-wrap" id="mid-autumn-detail-body">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="left">中秋連假</th>
+                    <th>買進日（收盤）</th>
+                    <th>賣出日（收盤）</th>
+                    <th>報酬</th>
+                  </tr>
+                </thead>
+                <tbody id="t-mid-autumn-detail"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2>聖誕節前買進表現統計</h2>
+            <span class="badge" id="christmas-badge">聖誕節</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="left">買進後第幾個交易日賣出</th>
+                  <th>平均報酬</th>
+                  <th>中位數報酬</th>
+                  <th>勝率</th>
+                  <th>樣本數</th>
+                </tr>
+              </thead>
+              <tbody id="t-christmas-stats">
+                <tr>
+                  <td colspan="5" class="loading">載入中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="christmas-detail">
+            <div class="chart-panel-header">
+              <span class="chart-info" id="christmas-detail-info">—</span>
+              <button class="close-btn" onclick="closeStatsDetail('christmas')">
+                ✕ 關閉
+              </button>
+            </div>
+            <div class="table-wrap" id="christmas-detail-body">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="left">買進日（收盤）</th>
+                    <th>賣出日（收盤）</th>
+                    <th>報酬</th>
+                  </tr>
+                </thead>
+                <tbody id="t-christmas-detail"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+      </section>
+
+      <section class="stats-group" id="stats-group-fed">
+        <h3 class="stats-group-title">Fed 利率決議</h3>
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
             <h2>Fed 升息前買進表現統計</h2>
             <span class="badge" id="fed-hike-badge">Fed 升息</span>
           </div>
@@ -1390,7 +1495,10 @@
           </div>
         </div>
       </div>
+      </section>
 
+      <section class="stats-group" id="stats-group-streak">
+        <h3 class="stats-group-title">連續漲跌</h3>
       <div class="panel-inner">
         <div class="card" data-color="stats">
           <div class="card-header">
@@ -1441,6 +1549,7 @@
           </div>
         </div>
       </div>
+      </section>
     </div>
 
     <!-- 外資每年買賣超：長條圖 + 年度表（不分期間） -->

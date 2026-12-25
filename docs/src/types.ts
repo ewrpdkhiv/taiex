@@ -75,6 +75,15 @@ export interface HolidayEvent {
   return_pct: number;
 }
 
+/* 聖誕節前一個交易日買進的個別事件（date 為買進日） */
+export interface ChristmasEvent {
+  date: string;
+  sell_date: string;
+  buy_close: number;
+  sell_close: number;
+  return_pct: number;
+}
+
 export interface Horizon<E = PostEvent | HolidayEvent> {
   days: number;
   avg_return_pct: number | null;
@@ -240,6 +249,7 @@ export interface TaiexData extends Rankings {
   dragon_boat_stats?: Stats<HolidayEvent>;
   fed_hike_stats?: Stats<PostEvent>;
   fed_cut_stats?: Stats<PostEvent>;
+  christmas_stats?: Stats<ChristmasEvent>;
   streaks?: { up?: Streak[]; down?: Streak[] };
   index_monthly?: IndexMonth[];
   margin_monthly?: MarginMonth[];
