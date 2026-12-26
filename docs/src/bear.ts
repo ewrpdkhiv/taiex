@@ -8,9 +8,12 @@ import {
   type KlineOption,
   type MarkAreaPair,
 } from "./kline-events";
-import { loadOhlc } from "./ohlc";
+import { loadOhlc, movingAverage, TEN_YEAR_DAYS } from "./ohlc";
 import { chartTheme } from "./theme";
-import type { Bear, BearData, DistanceToBear, Ohlc, VixSpike } from "./types";
+import type { Bear as BearRecord, BearData, DistanceToBear, Ohlc, VixSpike } from "./types";
+
+/* bear.json 的空頭週期，加上載入 ohlc.json 後才算得出的「低點當天 10 年線」 */
+type Bear = BearRecord & { trough_ma10y?: number | null };
 
 /* ── 資料狀態 ── */
 type SortCol = keyof Bear | "idx";
@@ -105,7 +108,10 @@ function computeSummary(bears: Bear[]) {
 }
 
 /* ── 距離熊市 ── */
-function renderDistance(d: DistanceToBear | null | undefined) {
+const signedPct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+
+/* ma10y：最新的 10 年線點數；ohlc.json 還沒載入（或載入失敗）時為 null */
+function renderDistance(d: DistanceToBear | null | undefined, ma10y: number | null = null) {
   const badge = byId("distance-badge");
   const body = byId("distance-body");
   if (!d) {
@@ -155,6 +161,14 @@ function renderDistance(d: DistanceToBear | null | undefined) {
         <div class="stat-value">${d.pct_to_bear.toFixed(2)}%</div>
       </div>`
       }
+      <div class="stat-tile">
+        <div class="stat-label">目前 10 年線（2400 日均線）</div>
+        <div class="stat-value">${fmtNum(ma10y)}</div>
+      </div>
+      <div class="stat-tile">
+        <div class="stat-label">${ma10y != null && d.current_close < ma10y ? "已跌破 10 年線" : "跌到 10 年線還要再跌"}</div>
+        <div class="stat-value">${ma10y == null ? "—" : `${Math.abs(d.current_close < ma10y ? (d.current_close / ma10y - 1) * 100 : (ma10y / d.current_close - 1) * 100).toFixed(2)}%`}</div>
+      </div>
     </div>
   `;
 }
@@ -279,6 +293,11 @@ function renderTable() {
             o.peak_date < recoveryDate,
         ),
       )}</td>
+      <td class="val-cell col-ma10y">${
+        r.trough_ma10y == null
+          ? "—"
+          : `${fmtNum(r.trough_ma10y)}<br /><small>${signedPct((r.trough_value / r.trough_ma10y - 1) * 100)}</small>`
+      }</td>
       <td class="left event-cell col-event">${r.event || ""}</td>
     </tr>`;
     })
@@ -364,6 +383,8 @@ function renderChart(bear: Bear, ohlc: Ohlc) {
   const candleData = dates.map((_, i) => [O[i], C[i], L[i], H[i]]);
   /* VIX：null 留空（ECharts 顯示斷點） */
   const vixData = dates.map((_, i) => vixRaw[i] ?? null);
+
+  const ma10y = movingAverage(C, TEN_YEAR_DAYS);
 
   /* 計算初始縮放範圍（高點前 3 月 ~ 回高後 3 月） */
   const peakIdx = dates.indexOf(bear.peak_date);
@@ -498,6 +519,16 @@ function renderChart(bear: Bear, ohlc: Ohlc) {
         },
         markArea: { silent: true, data: markData },
       },
+      {
+        type: "line",
+        name: "10 年線",
+        data: ma10y,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        symbol: "none",
+        itemStyle: { color: T.accent },
+        lineStyle: { color: T.accent, width: 2 },
+      },
       ...(nestedMarkLineData.length > 0
         ? [
             {
@@ -582,9 +613,12 @@ function renderChart(bear: Bear, ohlc: Ohlc) {
         const vix = v?.value as number | null | undefined;
         const vStr =
           vix != null ? `<br/><span style="color:${T.warn}">VIX ${vix.toFixed(1)}</span>` : "";
+        const ma = ma10y[p.dataIndex];
+        const maStr =
+          ma != null ? `<br/><span style="color:${T.accent}">10 年線 ${fmtNum(ma)}</span>` : "";
         const ev = (ohlc.events || {})[p.name];
         const evStr = ev ? `<br/><span style="color:${T.event};font-weight:600">${ev}</span>` : "";
-        return `<span style="color:${T.ink3};font-size:12px">${p.name}</span><br/><span style="color:${cc}">${c.toFixed(2)}</span>${vStr}${evStr}`;
+        return `<span style="color:${T.ink3};font-size:12px">${p.name}</span><br/><span style="color:${cc}">${c.toFixed(2)}</span>${maStr}${vStr}${evStr}`;
       },
     },
     dataZoom: [
@@ -618,6 +652,158 @@ function renderChart(bear: Bear, ohlc: Ohlc) {
   layoutEventLabels(_chart, eventItems);
 }
 
+/* ── 長期月 K＋10 年線（「距離熊市」卡片下方，載入後就顯示） ── */
+let _tenYearChart: echarts.ECharts | null = null;
+let _tenYearOhlc: Ohlc | null = null;
+window.addEventListener("themechange", () => {
+  if (_tenYearOhlc) renderTenYearChart(_tenYearOhlc);
+});
+
+/* 日 K 併成月 K；ma 取該月最後一個交易日的 10 年線 */
+function toMonthly(ohlc: Ohlc, ma: (number | null)[]) {
+  const months: { month: string; candle: number[]; ma: number | null }[] = [];
+  ohlc.dates.forEach((d, i) => {
+    const month = d.slice(0, 7);
+    let m = months.at(-1);
+    if (!m || m.month !== month) {
+      m = { month, candle: [ohlc.open[i], ohlc.close[i], ohlc.low[i], ohlc.high[i]], ma: null };
+      months.push(m);
+    }
+    const k = m.candle; // [open, close, low, high]
+    k[1] = ohlc.close[i];
+    k[2] = Math.min(k[2], ohlc.low[i]);
+    k[3] = Math.max(k[3], ohlc.high[i]);
+    m.ma = ma[i];
+  });
+  return months;
+}
+
+function renderTenYearChart(ohlc: Ohlc) {
+  _tenYearOhlc = ohlc;
+  const T = chartTheme();
+  const months = toMonthly(ohlc, movingAverage(ohlc.close, TEN_YEAR_DAYS));
+  const container = byId("ten-year-chart");
+  if (!_tenYearChart) {
+    const chart = echarts.init(container);
+    _tenYearChart = chart;
+    window.addEventListener("resize", () => chart.resize());
+  }
+  // 手機螢幕窄，預設只看近 10 年，其餘用縮放條往前拉
+  const start = container.clientWidth < 600 ? Math.max(0, months.length - 120) : 0;
+  const zoom = { startValue: start, endValue: months.length - 1 };
+  _tenYearChart.setOption(
+    {
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 56, right: 20, top: 24, bottom: 62 },
+      xAxis: {
+        type: "category",
+        data: months.map((m) => m.month),
+        axisLine: { lineStyle: { color: T.rule } },
+        axisLabel: { color: T.ink3, fontSize: 11 },
+      },
+      yAxis: {
+        type: "value",
+        scale: true,
+        splitLine: { lineStyle: { color: T.grid } },
+        axisLabel: { color: T.ink3, fontSize: 11 },
+      },
+      dataZoom: [
+        { type: "inside", ...zoom },
+        {
+          type: "slider",
+          ...zoom,
+          height: 18,
+          bottom: 8,
+          borderColor: T.rule,
+          fillerColor: T.accentSoft,
+          textStyle: { fontSize: 10, color: T.ink3 },
+        },
+      ],
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "cross", crossStyle: { color: T.ink3 } },
+        backgroundColor: T.bg,
+        borderColor: T.rule,
+        textStyle: { color: T.ink, fontSize: 13 },
+        formatter: (params: unknown) => {
+          const m = months[(params as CallbackDataParams[])[0].dataIndex];
+          const [, close, low, high] = m.candle;
+          const maStr =
+            m.ma == null
+              ? "10 年線 —（資料不足 10 年）"
+              : `<span style="color:${T.accent}">10 年線 <b>${fmtNum(m.ma)}</b></span><br/>月收盤相對 10 年線 ${signedPct((close / m.ma - 1) * 100)}`;
+          return `${m.month}<br/>月收盤 <b>${close.toLocaleString()}</b><br/>最高 ${high.toLocaleString()}　最低 ${low.toLocaleString()}<br/>${maStr}`;
+        },
+      },
+      series: [
+        {
+          type: "candlestick",
+          data: months.map((m) => m.candle),
+          itemStyle: {
+            color: T.candleUp,
+            color0: T.candleDown,
+            borderColor: T.candleUp,
+            borderColor0: T.candleDown,
+          },
+          markArea: {
+            silent: true,
+            itemStyle: { color: T.downSoft },
+            data: _data.map((b) => [
+              { xAxis: b.peak_date.slice(0, 7) },
+              { xAxis: b.trough_date.slice(0, 7) },
+            ]),
+          },
+        },
+        {
+          type: "line",
+          name: "10 年線",
+          data: months.map((m) => m.ma),
+          symbol: "none",
+          itemStyle: { color: T.accent },
+          lineStyle: { color: T.accent, width: 2 },
+          markPoint: {
+            silent: true,
+            symbol: "circle",
+            symbolSize: 7,
+            itemStyle: { color: T.accent },
+            label: {
+              position: "bottom",
+              align: "right",
+              distance: 34,
+              color: T.accent,
+              fontWeight: 700,
+              formatter: `10 年線 ${Math.round(months.at(-1)?.ma ?? 0).toLocaleString()}`,
+            },
+            data: months.at(-1)?.ma != null
+              ? [{ coord: [months.at(-1)!.month, months.at(-1)!.ma!] }]
+              : [],
+          },
+        },
+      ],
+    },
+    true,
+  );
+}
+
+/* 10 年線要用 ohlc.json 的日收盤算，檔案較大，等主要內容畫好才載入再補上 */
+function loadTenYear(distance: DistanceToBear | null | undefined) {
+  loadOhlc()
+    .then((ohlc) => {
+      const ma = movingAverage(ohlc.close, TEN_YEAR_DAYS);
+      _data.forEach((b) => {
+        b.trough_ma10y = ma[ohlc.dates.indexOf(b.trough_date)] ?? null;
+      });
+      renderTable();
+      renderDistance(distance, ma.at(-1) ?? null);
+      renderTenYearChart(ohlc);
+    })
+    .catch((err: Error) => {
+      byId("ten-year-chart").innerHTML =
+        `<div class="placeholder">10 年線載入失敗：${err.message}</div>`;
+    });
+}
+
 /* ── 欄位 toggle ── */
 (function initBearToggles() {
   const COLS = [
@@ -627,6 +813,7 @@ function renderChart(bear: Bear, ohlc: Ohlc) {
     { cls: "col-drop", label: "跌幅", on: true },
     { cls: "col-beardays", label: "空頭期間", on: true },
     { cls: "col-recdays", label: "回本天數", on: true },
+    { cls: "col-ma10y", label: "10 年線", on: true },
     { cls: "col-event", label: "事件", on: false },
   ];
   const bar = byId("bear-toggle-bar");
@@ -664,6 +851,7 @@ function loadBear() {
       renderDistance(data.distance_to_bear);
       renderVixSpikes(data.vix_spikes || [], "");
       renderVixSpikes(data.vix_spikes_40 || [], "-40");
+      loadTenYear(data.distance_to_bear);
     })
     .catch((err) => {
       byId("loading").style.display = "none";
@@ -673,22 +861,26 @@ function loadBear() {
     });
 }
 
-// VIX drawdown 兩張表的「⬇ PNG」按鈕
-for (const id of ["vix-table", "vix-table-40"]) {
-  const card = byId(id).closest<HTMLElement>(".card")!;
+// 每張卡片的「⬇ PNG」按鈕
+document.querySelectorAll<HTMLElement>(".container > .card").forEach((card) => {
+  const isChartPanel = card.id === "chart-panel";
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "export-btn";
   btn.textContent = "⬇ PNG";
   btn.addEventListener("click", () => {
-    const title = card.querySelector("h2")!.textContent!.trim();
+    const title = isChartPanel
+      ? `空頭K線_${_lastChartArgs?.[0].peak_date ?? ""}`
+      : card.querySelector("h2")!.textContent!.trim();
     exportPng(card, `TAIEX_${title}.png`, (el) => {
-      el.querySelector<HTMLElement>(".table-wrap")!.style.overflow = "visible";
-      el.style.width = `${Math.max(el.querySelector("table")!.scrollWidth, 900)}px`;
-    });
+      const wrap = el.querySelector<HTMLElement>(".table-wrap");
+      if (wrap) wrap.style.overflow = "visible";
+      el.style.width = `${Math.max(el.querySelector("table")?.scrollWidth ?? 0, 900)}px`;
+    }, echarts.getInstanceByDom);
   });
-  card.querySelector(".card-header")!.appendChild(btn);
-}
+  if (isChartPanel) card.querySelector(".close-btn")!.before(btn);
+  else card.querySelector(".card-header")!.appendChild(btn);
+});
 
 // HTML 裡的 onclick 會呼叫這些函式，模組內的函式預設不是全域的
 Object.assign(window, { closeChart });

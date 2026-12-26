@@ -418,7 +418,12 @@ tbody tr:hover td {
 .exporting {
   box-shadow: none;
 }
-.exporting .export-btn {
+/* 圖片不能點：操作按鈕與「點…可…」這類提示（加上 .no-export）都不輸出 */
+.exporting .no-export,
+.exporting .export-btn,
+.exporting .sort-btn,
+.exporting .th-sort .sort-arrow,
+.exporting .close-btn {
   display: none;
 }
 

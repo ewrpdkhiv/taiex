@@ -23,3 +23,16 @@ export async function loadOhlc(): Promise<Ohlc> {
   _ohlc = { ...data, dates };
   return _ohlc;
 }
+
+/** 10 年線＝2400 日均線（與首頁「跌破 2400 日均線」統計同一定義） */
+export const TEN_YEAR_DAYS = 2400;
+
+/* 與 closes 對齊的簡單移動平均；資料不足 days 天的位置為 null */
+export function movingAverage(closes: number[], days: number): (number | null)[] {
+  let sum = 0;
+  return closes.map((c, i) => {
+    sum += c;
+    if (i >= days) sum -= closes[i - days];
+    return i >= days - 1 ? sum / days : null;
+  });
+}

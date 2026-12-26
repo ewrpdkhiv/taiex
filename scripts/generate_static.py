@@ -44,6 +44,7 @@ from taiex_big_drops import (
     index_same_level,
     load_leveraged_margin,
     index_monthly,
+    leverage_yearly,
     margin_monthly,
     _fetch_ytd_history,
     load_ytd_returns,
@@ -269,6 +270,8 @@ def generate_data() -> None:
         except Exception as exc:  # noqa: BLE001 - ETF 失敗只少一欄價格
             print(f"⚠ 同點位 {code} 價格失敗：{exc}")
     payload["same_level"] = index_same_level(df, etfs)
+    if "00631L" in etfs:
+        payload["leverage_yearly"] = leverage_yearly(df, etfs["00631L"])
     try:
         payload["leveraged_margin"] = load_leveraged_margin()
     except Exception as exc:  # noqa: BLE001 - 正2 融資失敗不應拖垮整份 data.json

@@ -149,6 +149,41 @@
         border-bottom: 1px solid var(--rule);
       }
 
+      /* ── 正2 每年預期 vs 實際 ── */
+      #panel-leverage-yearly .card + .card {
+        margin-top: 16px;
+      }
+      /* 不用 #panel 當前綴：匯出的複本不在面板裡，會吃不到樣式 */
+      .today-note.leverage-note {
+        padding: 10px 16px 14px;
+      }
+      #leverage-year-select {
+        padding: 3px 8px;
+        font: inherit;
+        font-size: 13px;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid var(--rule-strong);
+        border-radius: 6px;
+      }
+      #t-leverage-yearly tr {
+        cursor: pointer;
+      }
+      @media (max-width: 600px) {
+        /* 五欄要擠進手機寬度，不然最右邊的「差距」會被切掉 */
+        #panel-leverage-yearly th,
+        #panel-leverage-yearly td {
+          padding-left: 4px;
+          padding-right: 4px;
+        }
+      }
+      #t-leverage-yearly .gain {
+        color: var(--up);
+      }
+      #t-leverage-yearly .drop {
+        color: var(--down);
+      }
+
       /* ── 今日排名摘要 ── */
       #today {
         max-width: 1120px;
@@ -692,6 +727,9 @@
         </button>
         <button class="type-btn" data-color="stats" data-type="trust-yearly">
           投信年度
+        </button>
+        <button class="type-btn" data-color="stats" data-type="leverage-yearly">
+          正2年度
         </button>
         <button class="type-btn" data-color="stats" data-type="nsf">
           國安基金
@@ -1578,6 +1616,56 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 正2 每年預期（大盤 × 2）vs 實際：年度長條圖 + 單一年度每日走勢 + 年度表（不分期間） -->
+    <div id="panel-leverage-yearly" class="tab-panel">
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2>正2 每年預期與實際漲跌</h2>
+            <span class="badge">00631L</span>
+          </div>
+          <div id="leverage-yearly-chart" class="yearly-chart" data-html2canvas-ignore></div>
+          <div class="today-note leverage-note">
+            預期＝加權指數當年漲跌幅 × 2；都從前一年最後一個交易日收盤起算，價格報酬。<span class="no-export">點長條可在下方看那一年的每日走勢。</span>
+          </div>
+        </div>
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2 id="leverage-daily-title">正2 每日累積漲跌</h2>
+            <select id="leverage-year-select" aria-label="選擇年份"></select>
+          </div>
+          <div id="leverage-daily-chart" class="yearly-chart" data-html2canvas-ignore></div>
+        </div>
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2>正2 年度明細</h2>
+            <span class="badge no-export">點年份看每日走勢</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="left">年度</th>
+                  <th>加權指數</th>
+                  <th>預期（×2）</th>
+                  <th>實際</th>
+                  <th>差距</th>
+                </tr>
+              </thead>
+              <tbody id="t-leverage-yearly">
+                <tr>
+                  <td colspan="5" class="loading">載入中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="today-note leverage-note">
+            差距＝實際 00631L − 預期（百分點）。正2 追蹤的是台灣50 的「單日」2 倍，不是加權指數的全年 2 倍，所以會有落差：連續同方向的行情因每日複利常優於預期，來回震盪則會耗損；台灣50 與大盤漲跌不同、期貨逆價差與費用也會影響。
           </div>
         </div>
       </div>

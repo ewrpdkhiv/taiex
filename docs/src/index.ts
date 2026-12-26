@@ -36,6 +36,7 @@ import type {
   SameLevel,
   SameLevelDay,
   LeveragedMargin,
+  LeverageYear,
   YtdRow,
   IndexMonth,
   MarginMonth,
@@ -866,7 +867,7 @@ function renderLeveraged(list: LeveragedMargin[] | undefined) {
       <thead><tr><th>ETF</th><th>餘額</th><th>當日增減</th><th>連續</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <div class="today-note">點「連增／連減 N 天」可展開逐日明細</div>`;
+    <div class="today-note no-export">點「連增／連減 N 天」可展開逐日明細</div>`;
   addCardExport(el, "正2融資", list[0].date, 560);
   el.querySelectorAll<HTMLElement>(".today-streak-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -904,7 +905,7 @@ function renderYtd(list: YtdRow[] | undefined) {
       <thead><tr><th>標的</th><th>收盤</th><th>YTD</th><th>回撤</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <div class="today-note">相對去年最後一個交易日收盤；回撤＝距歷史最高收盤（滑鼠移上看高點日期）；價格報酬，不含股息</div>`;
+    <div class="today-note">相對去年最後一個交易日收盤；回撤＝距歷史最高收盤<span class="no-export">（滑鼠移上看高點日期）</span>；價格報酬，不含股息</div>`;
   addCardExport(el, "YTD", list[0].date);
 }
 
@@ -1107,6 +1108,232 @@ function renderIndexMonthlyChart() {
   );
 }
 
+// ── 正2 每年預期（大盤 × 2）vs 實際 ──
+const LEVERAGE_MULTIPLE = 2;
+let _leverageBarChart: echarts.ECharts | undefined;
+let _leverageDailyChart: echarts.ECharts | undefined;
+let _leverageYear: number | null = null;
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const pctText = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+const isCurrentYear = (r: LeverageYear) => r === _data?.leverage_yearly?.at(-1);
+/** 不完整的年度加註：上市那年、還沒過完的今年 */
+const leverageYearLabel = (r: LeverageYear) =>
+  r.partial ? `${r.year} 上市起` : isCurrentYear(r) ? `${r.year} YTD` : String(r.year);
+
+function leverageSummary(r: LeverageYear) {
+  const index = r.index.at(-1)!;
+  const expected = round2(index * LEVERAGE_MULTIPLE);
+  const actual = r.etf.at(-1)!;
+  return { index, expected, actual, diff: round2(actual - expected) };
+}
+
+function selectLeverageYear(year: number) {
+  _leverageYear = year;
+  byId<HTMLSelectElement>("leverage-year-select").value = String(year);
+  renderLeverageDailyChart();
+}
+
+function renderLeverageTable(rows: LeverageYear[] | undefined) {
+  const tbody = byId("t-leverage-yearly");
+  if (!rows || !rows.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="loading">無資料</td></tr>`;
+    return;
+  }
+  const latestFirst = rows.slice().reverse();
+  tbody.innerHTML = latestFirst
+    .map((r) => {
+      const s = leverageSummary(r);
+      return `<tr data-year="${r.year}">
+        <td class="left date">${leverageYearLabel(r)}</td>
+        <td>${signedPct(s.index)}</td>
+        <td>${signedPct(s.expected)}</td>
+        <td><b>${signedPct(s.actual)}</b></td>
+        <td>${s.diff > 0 ? "+" : ""}${s.diff.toFixed(2)}</td>
+      </tr>`;
+    })
+    .join("");
+  if (!rows.some((r) => r.year === _leverageYear)) _leverageYear = latestFirst[0].year;
+  const select = byId<HTMLSelectElement>("leverage-year-select");
+  select.innerHTML = latestFirst
+    .map((r) => `<option value="${r.year}">${leverageYearLabel(r)}</option>`)
+    .join("");
+  select.value = String(_leverageYear);
+}
+
+function renderLeverageCharts() {
+  renderLeverageBarChart();
+  renderLeverageDailyChart();
+}
+
+function renderLeverageBarChart() {
+  const rows = _data?.leverage_yearly;
+  if (!rows || !rows.length) return;
+  const T = chartTheme();
+  let chart = _leverageBarChart;
+  if (!chart) {
+    const c = echarts.init(byId("leverage-yearly-chart"));
+    chart = c;
+    _leverageBarChart = c;
+    window.addEventListener("resize", () => c.resize());
+    // 整個年份區塊都可點，不必點中長條（漲跌幅小的年份長條很矮）
+    c.getZr().on("click", (e) => {
+      const point = [e.offsetX, e.offsetY];
+      if (!c.containPixel("grid", point)) return;
+      const i = c.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+      const r = _data?.leverage_yearly?.[Number(i)];
+      if (r) selectLeverageYear(r.year);
+    });
+  } else {
+    chart.resize();
+  }
+  const sums = rows.map(leverageSummary);
+  const label = {
+    show: chart.getWidth() >= 700,
+    fontSize: 10,
+    formatter: (p: CallbackDataParams) => String(Math.round(Number(p.value))),
+  };
+  const bars = (values: number[], color: string, labelColor: string) =>
+    values.map((value) => ({
+      value,
+      itemStyle: { color },
+      label: { color: labelColor, position: value < 0 ? "bottom" : "top" },
+    }));
+  chart.setOption(
+    {
+      backgroundColor: "transparent",
+      textStyle: { color: T.ink2 },
+      legend: { top: 10, right: 16, textStyle: { color: T.ink2 } },
+      grid: { left: 52, right: 16, top: 46, bottom: 32 },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "shadow" },
+        backgroundColor: T.bg,
+        borderColor: T.rule,
+        textStyle: { color: T.ink },
+        formatter: (ps: TooltipComponentFormatterCallbackParams) => {
+          const i = (ps as CallbackDataParams[])[0].dataIndex;
+          const s = sums[i];
+          return `${leverageYearLabel(rows[i])}<br>加權指數 ${pctText(s.index)}<br>
+            預期 ×2 <b>${pctText(s.expected)}</b><br>實際 00631L <b>${pctText(s.actual)}</b><br>
+            差距 ${s.diff > 0 ? "+" : ""}${s.diff.toFixed(2)} 個百分點`;
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: rows.map((r) => String(r.year)),
+        // 年份固定放最下方，否則會壓在負值的長條上
+        axisLine: { onZero: false, lineStyle: { color: T.ruleStrong } },
+        axisTick: { show: false },
+        axisLabel: { color: T.ink3 },
+      },
+      yAxis: {
+        type: "value",
+        name: "%",
+        nameGap: 20,
+        nameTextStyle: { color: T.ink3 },
+        axisLabel: { color: T.ink3 },
+        splitLine: { lineStyle: { color: T.grid } },
+      },
+      series: [
+        {
+          name: "預期（大盤 ×2）",
+          type: "bar",
+          barGap: "10%",
+          itemStyle: { color: T.ink3 },
+          label,
+          data: bars(sums.map((s) => s.expected), T.ink3, T.ink3),
+        },
+        {
+          name: "實際 00631L",
+          type: "bar",
+          itemStyle: { color: T.accent },
+          label,
+          data: bars(sums.map((s) => s.actual), T.accent, T.accent),
+        },
+      ],
+    },
+    true,
+  );
+}
+
+function renderLeverageDailyChart() {
+  const r = _data?.leverage_yearly?.find((x) => x.year === _leverageYear);
+  if (!r) return;
+  byId("leverage-daily-title").textContent = `正2 ${r.year} 年每日累積漲跌`;
+  const T = chartTheme();
+  let chart = _leverageDailyChart;
+  if (!chart) {
+    const c = echarts.init(byId("leverage-daily-chart"));
+    chart = c;
+    _leverageDailyChart = c;
+    window.addEventListener("resize", () => c.resize());
+  } else {
+    chart.resize();
+  }
+  const expected = r.index.map((v) => round2(v * LEVERAGE_MULTIPLE));
+  const line = (name: string, data: number[], color: string, width: number, type = "solid") => ({
+    name,
+    type: "line",
+    showSymbol: false,
+    data,
+    itemStyle: { color },
+    lineStyle: { color, width, type },
+  });
+  chart.setOption(
+    {
+      backgroundColor: "transparent",
+      textStyle: { color: T.ink2 },
+      legend: { top: 10, right: 16, textStyle: { color: T.ink2 } },
+      grid: { left: 52, right: 16, top: 46, bottom: 32 },
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: T.bg,
+        borderColor: T.rule,
+        textStyle: { color: T.ink },
+        formatter: (ps: TooltipComponentFormatterCallbackParams) => {
+          const i = (ps as CallbackDataParams[])[0].dataIndex;
+          const diff = round2(r.etf[i] - expected[i]);
+          return `${r.dates[i]}${i === 0 ? "（基準日）" : ""}<br>加權指數 ${pctText(r.index[i])}<br>
+            預期 ×2 <b>${pctText(expected[i])}</b><br>實際 00631L <b>${pctText(r.etf[i])}</b><br>
+            差距 ${diff > 0 ? "+" : ""}${diff.toFixed(2)} 個百分點`;
+        },
+      },
+      xAxis: {
+        type: "category",
+        boundaryGap: false,
+        data: r.dates.map((d) => d.slice(5)),
+        axisLine: { onZero: false, lineStyle: { color: T.ruleStrong } },
+        axisLabel: { color: T.ink3 },
+      },
+      yAxis: {
+        type: "value",
+        name: "%",
+        nameGap: 20,
+        nameTextStyle: { color: T.ink3 },
+        axisLabel: { color: T.ink3 },
+        splitLine: { lineStyle: { color: T.grid } },
+      },
+      series: [
+        line("加權指數", r.index, T.warn, 1.2),
+        line("預期（大盤 ×2）", expected, T.ink3, 1.6, "dashed"),
+        line("實際 00631L", r.etf, T.accent, 2),
+      ],
+    },
+    true,
+  );
+}
+
+byId("leverage-year-select").addEventListener("change", (e) => {
+  selectLeverageYear(Number((e.target as HTMLSelectElement).value));
+});
+byId("t-leverage-yearly").addEventListener("click", (e) => {
+  const year = (e.target as HTMLElement).closest<HTMLElement>("tr[data-year]")?.dataset.year;
+  if (!year) return;
+  selectLeverageYear(Number(year));
+  byId("leverage-daily-title").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+
 // ── 融資每月增減 ──
 let _marginMonthlyChart: echarts.ECharts | undefined;
 
@@ -1208,6 +1435,7 @@ window.addEventListener("themechange", () => {
   if (kind) renderYearlyChart(kind);
   if (currentType === "margin-monthly") renderMarginMonthlyChart();
   if (currentType === "index-monthly") renderIndexMonthlyChart();
+  if (currentType === "leverage-yearly") renderLeverageCharts();
 });
 
 function renderToday(data: TaiexData) {
@@ -1270,8 +1498,10 @@ async function fetchData() {
     YEARLY_KINDS.forEach((k) => renderYearlyTable(k, data[`${k}_yearly`]));
     renderMarginMonthlyTable(data.margin_monthly);
     renderIndexMonthlyTable(data.index_monthly);
+    renderLeverageTable(data.leverage_yearly);
     if (currentType === "margin-monthly") renderMarginMonthlyChart();
   if (currentType === "index-monthly") renderIndexMonthlyChart();
+  if (currentType === "leverage-yearly") renderLeverageCharts();
     const yearlyKind = currentYearlyKind();
     if (yearlyKind) renderYearlyChart(yearlyKind);
     Object.entries(TABLE_CONFIG).forEach(([id, cfg]) => {
@@ -1289,7 +1519,7 @@ async function fetchData() {
 }
 
 // 不分期間的分頁：隱藏期間與欄位切換列
-const NO_PERIOD_TYPES = new Set(["stats", "index-monthly", "margin-monthly", "foreign-yearly", "trust-yearly", "nsf"]);
+const NO_PERIOD_TYPES = new Set(["stats", "index-monthly", "margin-monthly", "foreign-yearly", "trust-yearly", "leverage-yearly", "nsf"]);
 
 function switchPanel() {
   const target = NO_PERIOD_TYPES.has(currentType)
@@ -1304,6 +1534,7 @@ function switchPanel() {
   if (kind) renderYearlyChart(kind);
   if (currentType === "margin-monthly") renderMarginMonthlyChart();
   if (currentType === "index-monthly") renderIndexMonthlyChart();
+  if (currentType === "leverage-yearly") renderLeverageCharts();
 }
 
 document.querySelectorAll<HTMLElement>(".type-btn").forEach((btn) => {
@@ -1361,6 +1592,9 @@ const COL_TOGGLES = [
 // 匯出 PNG 用：把卡片撐到表格完整寬度（依目前勾選的欄位）
 function fitExportWidth(el: HTMLElement) {
   const tables = el.querySelectorAll("table");
+  // 長說明文字會把卡片撐得很寬、表格字變很小；量寬度時先拿掉，讓它依表格寬度換行
+  const notes = el.querySelectorAll<HTMLElement>(".leverage-note");
+  notes.forEach((n) => (n.style.display = "none"));
   let fullW;
   if (tables.length > 1) {
     // 並排多表格（如連續漲跌卡片）：讓每個表格依自身內容寬度顯示，
@@ -1379,6 +1613,7 @@ function fitExportWidth(el: HTMLElement) {
   } else {
     fullW = (tables[0] ? tables[0].scrollWidth : el.scrollWidth) + 40;
   }
+  notes.forEach((n) => (n.style.display = ""));
   el.style.width = fullW + "px";
 }
 

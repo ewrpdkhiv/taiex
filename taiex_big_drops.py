@@ -2485,6 +2485,42 @@ def load_ytd_returns(index_df: pd.DataFrame, fetch=_fetch_ytd_history) -> list[d
     return out
 
 
+def leverage_yearly(index_df: pd.DataFrame, etf_df: pd.DataFrame) -> list[dict]:
+    """逐年比較加權指數與槓桿 ETF：每個交易日收盤相對基準日的累積漲跌幅（%，價格報酬）。
+
+    基準日為前一年最後一個交易日（與 ytd_return() 一致），序列第一筆就是基準日（0%）。
+    ETF 上市那年沒有前一年收盤，改以上市後第一筆為基準，partial 為 True。
+    只取兩者都有收盤的日期。預期報酬（指數 × 倍數）由前端計算。
+    """
+    # Yahoo 失敗時 _fetch_ytd_history() 併入空表，Date 會變成 object，先統一型別才能 merge
+    index_part, etf_part = (
+        x[["Date", "Close"]].dropna().assign(Date=lambda t: pd.to_datetime(t["Date"]))
+        for x in (index_df, etf_df)
+    )
+    d = (
+        index_part.merge(etf_part, on="Date", suffixes=("_index", "_etf"))
+        .sort_values("Date").reset_index(drop=True)
+    )
+    out = []
+    for year, idx in d.groupby(d["Date"].dt.year).groups.items():
+        first = int(idx[0])
+        partial = first == 0
+        rows = d.iloc[first if partial else first - 1:int(idx[-1]) + 1]
+        if len(rows) < 2:
+            continue
+        pct = {
+            k: ((rows[f"Close_{k}"] / float(rows[f"Close_{k}"].iloc[0]) - 1) * 100).round(2).tolist()
+            for k in ("index", "etf")
+        }
+        out.append({
+            "year": int(str(year)),
+            "partial": partial,
+            "dates": rows["Date"].dt.strftime("%Y-%m-%d").tolist(),
+            **pct,
+        })
+    return out
+
+
 # ── CLI 入口 ──────────────────────────────────────────────────────────────────
 
 

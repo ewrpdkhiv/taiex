@@ -41,6 +41,7 @@ from taiex_big_drops import (
     _parse_twse_stock_payload,
     load_ytd_returns,
     index_monthly,
+    leverage_yearly,
     margin_monthly,
     ytd_return,
 )
@@ -1091,6 +1092,34 @@ class TestYtd:
         rows = load_ytd_returns(self._df(), fetch=fake)
         codes = [r["code"] for r in rows]
         assert codes[0] == "^TWII" and "0050" not in codes and "00631L" in codes
+
+
+class TestLeverageYearly:
+    def _frames(self):
+        dates = pd.to_datetime(["2024-12-30", "2024-12-31", "2025-01-02", "2025-01-03", "2025-12-31", "2026-01-02"])
+        index = pd.DataFrame({"Date": dates, "Close": [100.0, 110.0, 121.0, 115.5, 132.0, 118.8]})
+        etf = pd.DataFrame({"Date": dates, "Close": [10.0, 12.0, 14.4, 13.0, 18.0, 14.4]})
+        return index, etf
+
+    def test_base_is_last_close_of_prior_year(self):
+        rows = leverage_yearly(*self._frames())
+        assert [r["year"] for r in rows] == [2024, 2025, 2026]
+        assert [r["partial"] for r in rows] == [True, False, False]
+        assert rows[0]["index"] == [0.0, 10.0]
+        assert rows[1]["dates"] == ["2024-12-31", "2025-01-02", "2025-01-03", "2025-12-31"]
+        assert rows[1]["index"] == [0.0, 10.0, 5.0, 20.0]
+        assert rows[1]["etf"] == [0.0, 20.0, 8.33, 50.0]
+        assert rows[2]["index"][-1] == -10.0 and rows[2]["etf"][-1] == -20.0
+
+    def test_only_common_dates_and_object_dtype(self):
+        index, etf = self._frames()
+        # 停牌日沒有 ETF 收盤；Yahoo 失敗時 Date 會是 object 型別
+        etf = etf.drop(index=3).assign(Date=lambda x: x["Date"].astype(object))
+        assert leverage_yearly(index, etf)[1]["dates"] == ["2024-12-31", "2025-01-02", "2025-12-31"]
+
+    def test_empty_etf(self):
+        index, _ = self._frames()
+        assert leverage_yearly(index, pd.DataFrame(columns=["Date", "Close"])) == []
 
 
 class TestMarginMonthly:

@@ -213,6 +213,16 @@ export interface YtdRow {
   dd_pct?: number;
 }
 
+/** 每年加權指數與 00631L 相對基準日的累積漲跌幅（%）；陣列第一筆是基準日（0%） */
+export interface LeverageYear {
+  year: number;
+  /** ETF 上市那年：從上市後第一筆收盤起算，不是完整年度 */
+  partial: boolean;
+  dates: string[];
+  index: number[];
+  etf: number[];
+}
+
 export interface LeveragedMargin {
   code: string;
   name: string;
@@ -258,6 +268,7 @@ export interface TaiexData extends Rankings {
   nsf?: NsfEpisode[];
   same_level?: SameLevel | null;
   leveraged_margin?: LeveragedMargin[];
+  leverage_yearly?: LeverageYear[];
   today?: TodayIndex | null;
   today_foreign?: TodayInstitution | null;
   today_trust?: TodayInstitution | null;
