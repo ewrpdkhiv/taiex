@@ -75,7 +75,7 @@ export interface HolidayEvent {
   return_pct: number;
 }
 
-/* 聖誕節前一個交易日買進的個別事件（date 為買進日） */
+/* 聖誕節前／跨年前一個交易日買進的個別事件（date 為買進日） */
 export interface ChristmasEvent {
   date: string;
   sell_date: string;
@@ -239,6 +239,27 @@ export interface TodayMaintenance {
   change: number | null;
 }
 
+export interface VolumeDay {
+  rank: number;
+  date: string;
+  value: number;
+  change_pct: number | null;
+}
+
+/* 最新交易日成交金額在當年的名次，與當年最大／最小的 10 天（億元） */
+export interface YearVolume {
+  date: string;
+  year: number;
+  value: number;
+  avg: number;
+  rank: number;
+  total: number;
+  top: VolumeDay[];
+  bottom: VolumeDay[];
+  /* 當年每個交易日，由舊到新 */
+  daily: Omit<VolumeDay, "rank">[];
+}
+
 export type MaWindow = "ma20" | "ma60" | "ma120" | "ma240" | "ma1200" | "ma2400";
 
 export interface TaiexData extends Rankings {
@@ -260,6 +281,8 @@ export interface TaiexData extends Rankings {
   fed_hike_stats?: Stats<PostEvent>;
   fed_cut_stats?: Stats<PostEvent>;
   christmas_stats?: Stats<ChristmasEvent>;
+  year_end_stats?: Stats<ChristmasEvent>;
+  year_volume?: YearVolume | null;
   streaks?: { up?: Streak[]; down?: Streak[] };
   index_monthly?: IndexMonth[];
   margin_monthly?: MarginMonth[];

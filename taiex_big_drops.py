@@ -39,6 +39,7 @@ TWSE_STOCK_DAY_URL = "https://www.twse.com.tw/exchangeReport/STOCK_DAY"
 TWSE_REQUEST_INTERVAL = 2.0
 FINMIND_API_URL = "https://api.finmindtrade.com/api/v4/data"
 TWSE_MARGIN_URL = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
+TWSE_VOLUME_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK"
 TWSE_DAILY_QUOTES_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
 FOREIGN_START_DATE = "2004-04-07"
 ETF_CODE_PREFIX = "00"  # 上市 ETF／ETN 代號皆以 00 開頭
@@ -413,7 +414,9 @@ def patch_missing_trading_days(
         fetch_month: 查詢單月資料的函式，預設為 _fetch_twse_month；測試時
             可替換成假資料來源，避免真的發網路請求。
         overwrite: True 時，df 已有的交易日也以 TWSE 官方數值覆蓋（Yahoo 的最新一天
-            常是盤中快照、成交量 0，收盤價與官方不符）。
+            常是盤中快照、成交量 0，收盤價與官方不符），並刪掉官方沒有、收盤又與前一天
+            完全相同的日子（Yahoo 在 2001-09-18、2014-07-23、2016-07-08 颱風停市日複製前一天的行情）；
+            查詢失敗的月份，以及官方最新一天之後尚未公布的日子不刪。
 
     Returns:
         補上缺漏交易日後、依日期排序的新 DataFrame。
@@ -437,6 +440,7 @@ def patch_missing_trading_days(
     if overwrite and official:
         changed = []
         df = df.copy()
+        copied = df["Close"].diff() == 0  # 覆蓋前先比：Yahoo 原始收盤與前一天完全相同
         dstr = pd.to_datetime(df["Date"]).dt.strftime("%Y-%m-%d")
         for i, d in zip(df.index, dstr):
             row = official.get(d)
@@ -451,6 +455,12 @@ def patch_missing_trading_days(
             print(f"🩹 收盤以 TWSE 為準：{line}")
         if len(changed) > 3:
             print(f"🩹 另有 {len(changed) - 3} 天收盤以 TWSE 修正")
+        fetched_months = {d[:7] for d in official}
+        last_official = max(official)
+        phantom = copied & dstr.str[:7].isin(fetched_months) & ~dstr.isin(set(official)) & (dstr < last_official)
+        if phantom.any():
+            print(f"🩹 刪除證交所未開盤的日子：{'、'.join(dstr[phantom])}")
+            df = df[~phantom].reset_index(drop=True)
 
     if not missing_rows:
         return df
@@ -458,6 +468,105 @@ def patch_missing_trading_days(
     print(f"🩹 從 TWSE 補齊 {len(missing_rows)} 個 yfinance 缺漏的交易日")
     patched = pd.concat([df, pd.DataFrame(missing_rows)], ignore_index=True)
     return patched.sort_values("Date").reset_index(drop=True)
+
+
+def _parse_twse_volume_payload(payload: dict) -> pd.DataFrame:
+    """解析證交所 FMTQIK（單月每日市場成交資訊），回傳 Date、trade_value（成交金額，元）。"""
+    columns = ["Date", "trade_value"]
+    if payload.get("stat") != "OK" or not payload.get("data"):
+        return pd.DataFrame(columns=columns)
+    fields = payload["fields"]
+    date_i, value_i = fields.index("日期"), fields.index("成交金額")
+    return pd.DataFrame(
+        [
+            {"Date": _parse_roc_or_ad_date(row[date_i]), "trade_value": float(row[value_i].replace(",", ""))}
+            for row in payload["data"]
+        ],
+        columns=columns,
+    )
+
+
+def _fetch_twse_volume_month(year: int, month: int) -> pd.DataFrame:
+    """查詢單月每日成交金額；重試 3 次仍失敗就拋例外（少一個月，全年排名就是錯的）。"""
+    params = {"response": "json", "date": f"{year:04d}{month:02d}01"}
+    for _ in range(2):
+        try:
+            return _parse_twse_volume_payload(_twse_get(TWSE_VOLUME_URL, params))
+        except Exception:  # noqa: BLE001 - 暫時性錯誤稍後重試
+            time.sleep(5)
+    return _parse_twse_volume_payload(_twse_get(TWSE_VOLUME_URL, params))
+
+
+def load_year_volume(
+    year: int, fetch=_fetch_twse_volume_month, today: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """上市市場 year 年每日成交金額（Date, trade_value，單位：元）。
+
+    過去月份快取在 cache/index/TWSE_volume.csv，本月每次重查。本月可能還沒有交易日，
+    過去的月份查無資料則拋例外。
+    """
+    from price_cache import CACHE_DIR  # pylint: disable=import-outside-toplevel
+
+    now = today or pd.Timestamp.now(tz="Asia/Taipei")
+    past = cached_month_fetch(CACHE_DIR / "index" / "TWSE_volume.csv", fetch=fetch)
+    frames = []
+    for month in range(1, (now.month if year == now.year else 12) + 1):
+        is_current = (year, month) == (now.year, now.month)
+        frame = (fetch if is_current else past)(year, month)
+        if not frame.empty:
+            frames.append(frame)
+        elif not is_current:
+            raise RuntimeError(f"TWSE {year}-{month:02d} 成交金額查無資料")
+    if not frames:
+        return pd.DataFrame(columns=["Date", "trade_value"])
+    return pd.concat(frames, ignore_index=True).assign(Date=lambda x: pd.to_datetime(x["Date"]))
+
+
+def rank_year_volume(df: pd.DataFrame, volume_df: pd.DataFrame, top_n: int = 10) -> dict | None:
+    """最新交易日的成交金額在當年的名次（由大到小），以及當年成交金額最大／最小的 top_n 天。
+
+    Args:
+        df: 含 Date、change_pct 欄位的指數 DataFrame（附上當天漲跌幅）。
+        volume_df: load_year_volume() 的結果。
+
+    Returns:
+        {"date", "year", "value", "avg", "rank", "total", "top": [...], "bottom": [...], "daily": [...]}；
+        value／avg（當年日均）單位億元，top／bottom 每筆為 {"rank", "date", "value", "change_pct"}；
+        daily 為當年每個交易日（日期由舊到新），欄位相同但沒有 rank。
+        沒有資料回傳 None。
+    """
+    d = volume_df.merge(df[["Date", "change_pct"]], on="Date", how="inner").sort_values("Date")
+    if d.empty:
+        return None
+    latest = d.iloc[-1]
+    year = pd.Timestamp(latest["Date"]).year
+    d = d[d["Date"].dt.year == year]
+
+    def records(rows: pd.DataFrame) -> list[dict]:
+        return [
+            {
+                "rank": i,
+                "date": date,
+                "value": round(float(value) / 1e8, 2),
+                "change_pct": None if pd.isna(pct) else round(float(pct), 2),
+            }
+            for i, (date, value, pct) in enumerate(
+                zip(rows["Date"].dt.strftime("%Y-%m-%d"), rows["trade_value"], rows["change_pct"]), start=1,
+            )
+        ]
+
+    value = float(latest["trade_value"])
+    return {
+        "date": pd.Timestamp(latest["Date"]).strftime("%Y-%m-%d"),
+        "year": year,
+        "value": round(value / 1e8, 2),
+        "avg": round(float(d["trade_value"].mean()) / 1e8, 2),
+        "rank": _rank_of(d["trade_value"], value, smaller_first=False),
+        "total": len(d),
+        "top": records(d.nlargest(top_n, "trade_value")),
+        "bottom": records(d.nsmallest(top_n, "trade_value")),
+        "daily": [{k: v for k, v in r.items() if k != "rank"} for r in records(d)],
+    }
 
 
 def _parse_finmind_institutional(
@@ -2088,18 +2197,16 @@ def analyze_fed_returns(
     return {"sample_size": len(picked), "horizons": horizon_stats}
 
 
-# ── 聖誕節前買進 ──────────────────────────────────────────────────────────────
+# ── 聖誕節前／跨年前買進 ──────────────────────────────────────────────────────
 
 
-def analyze_christmas_returns(
-    df: pd.DataFrame,
-    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
+def _analyze_before_date_returns(
+    df: pd.DataFrame, month: int, day: int, horizons: tuple[int, ...],
 ) -> dict:
-    """統計「聖誕節（12/25）前一個交易日收盤買進、之後第 N 個交易日收盤賣出」的報酬與勝率。
+    """統計「每年 month/day 前一個交易日（不含當天）收盤買進、之後第 N 個交易日收盤賣出」的報酬與勝率。
 
-    台股聖誕節照常開盤，所以買進日 = 每年 12/25 之前（不含當天）最後一個交易日，
-    賣出日 = 買進日後第 N 個交易日（N=1 即 12/25 當天或之後第一個交易日）。
-    資料未涵蓋該年 12/25 之前，或賣出日尚未到來時，該年不列入該 N 的樣本。
+    買進日與 month/day 之間還有平日、且資料還沒走到 month/day 時，無法確定它就是
+    最後一個交易日，先不列入；賣出日尚未到來時，該年不列入該 N 的樣本。
 
     Returns:
         {"sample_size": int, "horizons": [
@@ -2119,13 +2226,17 @@ def analyze_christmas_returns(
         return {"sample_size": 0, "horizons": [{"days": h, "sample_size": 0} for h in horizons]}
 
     buys: list[int] = []
-    for year in range(dates.iloc[0].year, dates.iloc[-1].year + 1):
-        xmas = pd.Timestamp(year=year, month=12, day=25)
-        before = dates.index[(dates < xmas) & (dates.dt.year == year)]
-        # 資料起點在該年 12 月中旬之後的話，前一個交易日可能不是真正的聖誕前一天
-        if before.empty or (xmas - dates[int(before[-1])]).days > 7:
+    # +1：1/1 的買進日落在前一年，最後一年的資料要對到隔年的 1/1
+    for year in range(dates.iloc[0].year, dates.iloc[-1].year + 2):
+        target = pd.Timestamp(year=year, month=month, day=day)
+        before = dates.index[dates < target]
+        # 相差超過 7 天：資料起點太晚，或還沒走到該年的 month/day
+        if before.empty or (target - dates[int(before[-1])]).days > 7:
             continue
-        buys.append(int(before[-1]))
+        i = int(before[-1])
+        if i == n - 1 and dates[i] + pd.offsets.BDay(1) < target:
+            continue
+        buys.append(i)
 
     horizon_stats = []
     for h in horizons:
@@ -2154,6 +2265,29 @@ def analyze_christmas_returns(
             horizon_stats.append({"days": h, "sample_size": 0})
 
     return {"sample_size": len(buys), "horizons": horizon_stats}
+
+
+def analyze_christmas_returns(
+    df: pd.DataFrame,
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
+) -> dict:
+    """聖誕節（12/25）前一個交易日收盤買進，回傳格式見 _analyze_before_date_returns()。
+
+    12/25 在 2001～2024 年台股照常開盤、2025 年起為國定假日休市；不論有沒有開盤，
+    買進日都不含 12/25 當天，N=1 即 12/25 當天或之後第一個交易日。
+    """
+    return _analyze_before_date_returns(df, 12, 25, horizons)
+
+
+def analyze_year_end_returns(
+    df: pd.DataFrame,
+    horizons: tuple[int, ...] = (1, 5, 20, 60, 240),
+) -> dict:
+    """跨年（元旦）前最後一個交易日收盤買進，回傳格式見 _analyze_before_date_returns()。
+
+    N=1 即新年第一個交易日。
+    """
+    return _analyze_before_date_returns(df, 1, 1, horizons)
 
 
 # ── 距離熊市 ──────────────────────────────────────────────────────────────────

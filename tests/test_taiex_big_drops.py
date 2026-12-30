@@ -16,6 +16,10 @@ from taiex_big_drops import (
     analyze_post_vix_returns,
     analyze_vix_spikes,
     analyze_christmas_returns,
+    analyze_year_end_returns,
+    load_year_volume,
+    rank_year_volume,
+    _parse_twse_volume_payload,
     analyze_fed_returns,
     analyze_holiday_returns,
     analyze_ma_touch_returns,
@@ -1277,3 +1281,104 @@ class TestAnalyzeChristmasReturns:
         result = analyze_christmas_returns(df, horizons=(1,))
         assert result["sample_size"] == 1
         assert result["horizons"][0] == {"days": 1, "sample_size": 0}
+
+    def test_unconfirmed_buy_day_not_counted(self):
+        # 資料只到 12/22（週二），12/24 還沒開盤，不能當成聖誕前最後一個交易日
+        df = pd.DataFrame({"Date": pd.to_datetime(["2026-12-21", "2026-12-22"]), "Close": [100, 101]})
+        assert analyze_christmas_returns(df)["sample_size"] == 0
+
+
+class TestAnalyzeYearEndReturns:
+    def test_buy_last_trading_day_sell_in_new_year(self):
+        # 2022-12-31 是週六：買進日 12/30（週五），N=1 為 2023 年第一個交易日
+        dates = pd.to_datetime(["2022-12-29", "2022-12-30", "2023-01-03", "2023-01-04", "2023-12-28"])
+        df = pd.DataFrame({"Date": dates, "Close": [90, 100, 110, 95, 200]})
+        result = analyze_year_end_returns(df, horizons=(1, 2, 20))
+        # 2023-12-28 之後還有 12/29（平日），尚未確定是最後交易日
+        assert result["sample_size"] == 1
+        h1, h2, h20 = result["horizons"]
+        assert h1["events"] == [{
+            "date": "2022-12-30", "sell_date": "2023-01-03",
+            "buy_close": 100.0, "sell_close": 110.0, "return_pct": pytest.approx(10.0),
+        }]
+        assert h2["avg_return_pct"] == pytest.approx(-5.0)
+        assert h20 == {"days": 20, "sample_size": 0}
+
+    def test_last_day_of_year_counted_before_new_year_data(self):
+        df = pd.DataFrame({"Date": pd.to_datetime(["2026-12-30", "2026-12-31"]), "Close": [100, 101]})
+        assert analyze_year_end_returns(df, horizons=(1,)) == {
+            "sample_size": 1, "horizons": [{"days": 1, "sample_size": 0}],
+        }
+
+
+# ── 颱風停市日的假資料 ────────────────────────────────────────────────
+
+
+def test_overwrite_drops_days_twse_was_closed():
+    def fetch(_year, month):
+        if month == 8:  # 查詢失敗的月份不刪
+            return pd.DataFrame(columns=["Date", "Close"])
+        return pd.DataFrame({"Date": pd.to_datetime(["2014-07-22", "2014-07-24"]), "Close": [100.0, 101.0]})
+
+    df = pd.DataFrame({
+        "Date": pd.to_datetime(["2014-07-22", "2014-07-23", "2014-07-24", "2014-07-25", "2014-08-01"]),
+        "Close": [100.0, 100.0, 101.0, 102.0, 103.0],
+    })
+    out = patch_missing_trading_days(df, "2014-07-01", "2014-08-31", fetch_month=fetch, overwrite=True)
+    # 07-25 在官方最新一天之後（可能只是還沒公布），保留
+    assert out["Date"].dt.strftime("%m-%d").tolist() == ["07-22", "07-24", "07-25", "08-01"]
+
+
+# ── 當年成交金額排名 ──────────────────────────────────────────────────
+
+
+class TestYearVolume:
+    def test_parse_payload(self):
+        payload = {
+            "stat": "OK",
+            "fields": ["日期", "成交股數", "成交金額", "成交筆數", "發行量加權股價指數", "漲跌點數"],
+            "data": [["113/01/02", "6,862,411,987", "321,143,431,211", "2,274,397", "17,853.76", "-77.05"]],
+        }
+        out = _parse_twse_volume_payload(payload)
+        assert out.to_dict("records") == [{"Date": pd.Timestamp("2024-01-02"), "trade_value": 321143431211.0}]
+        assert _parse_twse_volume_payload({"stat": "很抱歉，沒有符合條件的資料!"}).empty
+
+    def test_rank_top_and_bottom(self):
+        dates = pd.to_datetime(["2025-12-31", "2026-01-02", "2026-01-05", "2026-01-06"])
+        df = pd.DataFrame({"Date": dates, "change_pct": [0.5, 1.0, -2.0, float("nan")]})
+        vol = pd.DataFrame({"Date": dates, "trade_value": [9e11, 3e11, 5e11, 4e11]})
+        r = rank_year_volume(df, vol, top_n=2)
+        assert r is not None
+        # 前一年的 9000 億不列入
+        assert (r["date"], r["year"], r["value"], r["avg"], r["rank"], r["total"]) == (
+            "2026-01-06", 2026, 4000.0, 4000.0, 2, 3)
+        assert r["top"] == [
+            {"rank": 1, "date": "2026-01-05", "value": 5000.0, "change_pct": -2.0},
+            {"rank": 2, "date": "2026-01-06", "value": 4000.0, "change_pct": None},
+        ]
+        assert [x["date"] for x in r["bottom"]] == ["2026-01-02", "2026-01-06"]
+        # 每日資料由舊到新，不含前一年
+        assert [x["date"] for x in r["daily"]] == ["2026-01-02", "2026-01-05", "2026-01-06"]
+        assert r["daily"][1] == {"date": "2026-01-05", "value": 5000.0, "change_pct": -2.0}
+        assert rank_year_volume(df, vol.iloc[0:0].astype({"Date": "datetime64[ns]"})) is None
+
+    def test_load_caches_past_months_only(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("price_cache.CACHE_DIR", tmp_path)
+        calls = []
+
+        def fetch(year, month):
+            calls.append(month)
+            return pd.DataFrame({"Date": [pd.Timestamp(year, month, 5)], "trade_value": [month * 1e11]})
+
+        for _ in range(2):
+            out = load_year_volume(2026, fetch=fetch, today=pd.Timestamp("2026-03-10"))
+            assert out["trade_value"].tolist() == [1e11, 2e11, 3e11]
+        assert calls == [1, 2, 3, 3]
+
+    def test_missing_past_month_raises(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("price_cache.CACHE_DIR", tmp_path)
+        empty = pd.DataFrame(columns=["Date", "trade_value"])
+        with pytest.raises(RuntimeError):
+            load_year_volume(2026, fetch=lambda _y, _m: empty, today=pd.Timestamp("2026-02-10"))
+        # 本月還沒有交易日則允許
+        assert load_year_volume(2026, fetch=lambda _y, _m: empty, today=pd.Timestamp("2026-01-01")).empty

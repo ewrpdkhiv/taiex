@@ -31,6 +31,7 @@ from taiex_big_drops import (
     analyze_post_vix_returns,
     analyze_vix_spikes,
     analyze_christmas_returns,
+    analyze_year_end_returns,
     analyze_fed_returns,
     analyze_holiday_returns,
     analyze_ma_touch_returns,
@@ -47,6 +48,7 @@ from taiex_big_drops import (
     leverage_yearly,
     margin_monthly,
     _fetch_ytd_history,
+    load_year_volume,
     load_ytd_returns,
     nsf_episodes,
     find_top_foreign_net_buys,
@@ -66,6 +68,7 @@ from taiex_big_drops import (
     rank_latest_day,
     rank_latest_foreign,
     rank_latest_margin,
+    rank_year_volume,
 )
 
 # yfinance 匯入時會把自己的 DeprecationWarning 重新打開（蓋掉 -W ignore），
@@ -218,6 +221,10 @@ def generate_data() -> None:
     payload["today"] = rank_latest_day(df, periods={"all": None})
     payload["index_monthly"] = index_monthly(df)
     try:
+        payload["year_volume"] = rank_year_volume(df, load_year_volume(pd.Timestamp(df["Date"].max()).year))
+    except Exception as exc:  # noqa: BLE001 - 成交金額失敗不應拖垮整份 data.json
+        print(f"⚠ 成交金額資料產生失敗：{exc}")
+    try:
         foreign_df = load_foreign_net()
         for period, years in (("20y", 20), ("10y", 10), ("5y", 5), ("all", None)):
             payload[f"foreign_sells_{period}"] = _df_to_records(
@@ -299,6 +306,7 @@ def generate_data() -> None:
     payload["fed_hike_stats"] = analyze_fed_returns(df, "hike")
     payload["fed_cut_stats"] = analyze_fed_returns(df, "cut")
     payload["christmas_stats"] = analyze_christmas_returns(df)
+    payload["year_end_stats"] = analyze_year_end_returns(df)
     payload["streaks"] = find_longest_streaks(df)
     payload["data_start"] = pd.Timestamp(df["Date"].min()).strftime("%Y-%m-%d")
 

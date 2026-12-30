@@ -263,10 +263,15 @@
           grid-column: span 2;
         }
       }
-      /* 四欄並排的電腦寬度：同點位卡四欄資料放不進一格，跨兩格；
-         維持率卡一起跨兩格，第二排才不會空一格 */
+      /* 兩欄並排時同點位卡跨兩格，旁邊才不會空一格 */
+      @media (min-width: 560px) and (max-width: 806px) {
+        #today-samelevel {
+          grid-column: span 2;
+        }
+      }
+      /* 四欄並排的電腦寬度：同點位卡四欄資料放不進一格，跨兩格，
+         與維持率、成交金額兩張卡剛好排滿第二排 */
       @media (min-width: 1044px) {
-        #today-maintenance,
         #today-samelevel {
           grid-column: span 2;
         }
@@ -298,6 +303,11 @@
       }
       #today-leveraged .lev-detail table {
         width: 100%;
+      }
+      /* 成交金額分頁：標示最新交易日那一列 */
+      .volume-table .is-today td {
+        background: var(--accent-soft);
+        font-weight: 600;
       }
       .today-block table.samelevel td,
       .today-block table.samelevel th {
@@ -679,6 +689,7 @@
       <div class="card today-block" id="today-trust"></div>
       <div class="card today-block" id="today-margin"></div>
       <div class="card today-block" id="today-maintenance"></div>
+      <div class="card today-block" id="today-volume"></div>
       <div class="card today-block" id="today-samelevel"></div>
       <div class="card today-block" id="today-ytd"></div>
       <div class="card today-block" id="today-leveraged"></div>
@@ -715,6 +726,12 @@
         </button>
         <button class="type-btn" data-color="drop" data-type="margin-decreases">
           融資減少
+        </button>
+        <button class="type-btn" data-color="stats" data-type="volume-daily">
+          今年成交量
+        </button>
+        <button class="type-btn" data-color="stats" data-type="volume-rank">
+          量最大／最小
         </button>
         <button class="type-btn" data-color="stats" data-type="index-monthly">
           月度漲跌
@@ -1436,6 +1453,53 @@
           </div>
         </div>
       </div>
+
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2>跨年前買進表現統計</h2>
+            <span class="badge" id="year-end-badge">跨年</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="left">買進後第幾個交易日賣出</th>
+                  <th>平均報酬</th>
+                  <th>中位數報酬</th>
+                  <th>勝率</th>
+                  <th>樣本數</th>
+                </tr>
+              </thead>
+              <tbody id="t-year-end-stats">
+                <tr>
+                  <td colspan="5" class="loading">載入中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="year-end-detail">
+            <div class="chart-panel-header">
+              <span class="chart-info" id="year-end-detail-info">—</span>
+              <button class="close-btn" onclick="closeStatsDetail('year-end')">
+                ✕ 關閉
+              </button>
+            </div>
+            <div class="table-wrap" id="year-end-detail-body">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="left">買進日（收盤）</th>
+                    <th>賣出日（收盤）</th>
+                    <th>報酬</th>
+                  </tr>
+                </thead>
+                <tbody id="t-year-end-detail"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
       </section>
 
       <section class="stats-group" id="stats-group-fed">
@@ -1777,6 +1841,71 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-volume-daily" class="tab-panel">
+      <div class="panel-inner">
+        <div class="card" data-color="stats">
+          <div class="card-header">
+            <h2 id="volume-daily-title">今年每日成交金額</h2>
+            <span class="badge">上市</span>
+          </div>
+          <div id="volume-daily-chart" class="yearly-chart" data-html2canvas-ignore></div>
+          <p class="today-note leverage-note" id="volume-daily-note">載入中…</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-volume-rank" class="tab-panel">
+      <div class="panel-inner">
+        <div class="card" data-color="stats" data-export-width="760">
+          <div class="card-header">
+            <h2 id="volume-rank-title">今年成交金額最大／最小 10 天</h2>
+            <span class="badge">上市</span>
+          </div>
+          <p class="today-note leverage-note" id="volume-rank-note"></p>
+          <div style="display: flex; flex-wrap: wrap; gap: 16px">
+            <div style="flex: 1 1 300px; min-width: 0">
+              <div class="table-wrap">
+                <table class="volume-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th class="date-header">量最大</th>
+                      <th>億元</th>
+                      <th>漲跌幅</th>
+                    </tr>
+                  </thead>
+                  <tbody id="t-volume-top">
+                    <tr>
+                      <td colspan="4" class="loading">載入中…</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div style="flex: 1 1 300px; min-width: 0">
+              <div class="table-wrap">
+                <table class="volume-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th class="date-header">量最小</th>
+                      <th>億元</th>
+                      <th>漲跌幅</th>
+                    </tr>
+                  </thead>
+                  <tbody id="t-volume-bottom">
+                    <tr>
+                      <td colspan="4" class="loading">載入中…</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       </div>

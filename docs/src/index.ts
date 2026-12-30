@@ -38,6 +38,7 @@ import type {
   LeveragedMargin,
   LeverageYear,
   YtdRow,
+  YearVolume,
   IndexMonth,
   MarginMonth,
 } from "./types";
@@ -262,7 +263,7 @@ function holidayDetailRow(ev: HolidayEvent) {
   </tr>`;
 }
 
-// 聖誕節前買進明細列：買進日、賣出日（附收盤）、報酬
+// 聖誕節前／跨年前買進明細列：買進日、賣出日（附收盤）、報酬
 function christmasDetailRow(ev: ChristmasEvent) {
   const cls = ev.return_pct >= 0 ? "gain" : "drop";
   return `<tr>
@@ -355,6 +356,18 @@ const STATS_PANELS: Record<string, StatsPanel> = {
     badgeText: (s) => `聖誕節前一個交易日收盤買進（${s.sample_size} 年）`,
     detailInfo: (days, count) =>
       `聖誕節前買進之後第 ${days} 個交易日收盤賣出的個別報酬（共 ${count} 年）`,
+    detailRow: christmasDetailRow,
+  },
+  "year-end": {
+    tbodyId: "t-year-end-stats",
+    badgeId: "year-end-badge",
+    detailId: "year-end-detail",
+    detailInfoId: "year-end-detail-info",
+    detailTbodyId: "t-year-end-detail",
+    getStats: (data) => data?.year_end_stats,
+    badgeText: (s) => `跨年前最後一個交易日收盤買進（${s.sample_size} 年）`,
+    detailInfo: (days, count) =>
+      `跨年前買進之後第 ${days} 個交易日收盤賣出的個別報酬（共 ${count} 年）`,
     detailRow: christmasDetailRow,
   },
   "post-drop": {
@@ -909,6 +922,145 @@ function renderYtd(list: YtdRow[] | undefined) {
   addCardExport(el, "YTD", list[0].date);
 }
 
+// 今年成交金額：最新一天在當年的名次（摘要卡）
+function renderTodayVolume(v: YearVolume | null | undefined) {
+  const el = byId("today-volume");
+  if (!v) {
+    el.style.display = "none";
+    return;
+  }
+  el.style.display = "";
+  // 後 10 名改從最少的算起；年初交易日少、前後 10 名重疊時，看離哪一端近
+  const fromLeast = v.total - v.rank + 1;
+  const isLeast = fromLeast <= 10 && fromLeast < v.rank;
+  const label = isLeast ? "後 10 名（量最少）" : "排名（大到小）";
+  const rank = isLeast
+    ? `<span class="today-rank top">${fromLeast === 1 ? "最少" : `第 ${fromLeast} 少`}</span>
+      <span class="today-total">/ ${v.total.toLocaleString()}</span>`
+    : todayRankCell(v.rank, v.total);
+  el.innerHTML = `
+    <div class="today-head"><span>上市成交金額</span><b>${v.date}</b></div>
+    <div class="today-value">${fmt2(v.value)}<small>億元</small></div>
+    <table>
+      <thead><tr><th>${v.year} 年${label}</th></tr></thead>
+      <tbody><tr><td>${rank}</td></tr></tbody>
+    </table>`;
+  addCardExport(el, "成交金額", v.date);
+}
+
+// 今年成交金額最大／最小的 10 天（「量最大／最小」分頁）
+function renderVolumeTable(kind: "top" | "bottom", v: YearVolume | null | undefined) {
+  const tbody = byId(`t-volume-${kind}`);
+  if (!v) {
+    tbody.innerHTML = `<tr><td colspan="4" class="loading">無資料</td></tr>`;
+    return;
+  }
+  byId("volume-rank-title").textContent = `${v.year} 年成交金額最大／最小 10 天`;
+  const diff = (v.value / v.avg - 1) * 100;
+  byId("volume-rank-note").innerHTML =
+    `${v.date} 成交 <b>${fmt2(v.value)}</b> 億元，由大到小 ${todayRankCell(v.rank, v.total)}；` +
+    `今年日均 ${fmt2(v.avg)} 億元，當天${diff < 0 ? "少" : "多"} ${Math.abs(diff).toFixed(1)}%`;
+  tbody.innerHTML = v[kind]
+    .map((x) => {
+      const pct = x.change_pct;
+      const dir = pct == null ? "" : pct > 0 ? "gain" : pct < 0 ? "drop" : "";
+      return `<tr${x.date === v.date ? ' class="is-today"' : ""}><td>${x.rank}</td>
+        <td class="date">${x.date}</td>
+        <td>${Math.round(x.value).toLocaleString()}</td>
+        <td class="${dir}">${pct == null ? "—" : `${fmtSigned(pct)}%`}</td></tr>`;
+    })
+    .join("");
+}
+
+// 今年每日成交金額長條圖，虛線為當年日均
+let _volumeDailyChart: echarts.ECharts | undefined;
+
+function renderVolumeDailyChart() {
+  const v = _data?.year_volume;
+  const days = v?.daily;
+  if (!v || !days?.length) {
+    byId("volume-daily-note").textContent = "無資料";
+    return;
+  }
+  byId("volume-daily-title").textContent = `${v.year} 年每日成交金額`;
+  const above = days.filter((d) => d.value > v.avg).length;
+  byId("volume-daily-note").textContent =
+    `虛線為今年日均 ${fmt2(v.avg)} 億元；${days.length} 個交易日中有 ${above} 天高於日均。紅色為當天上漲、綠色為下跌`;
+  const T = chartTheme();
+  let chart = _volumeDailyChart;
+  if (!chart) {
+    const c = echarts.init(byId("volume-daily-chart"));
+    chart = c;
+    _volumeDailyChart = c;
+    window.addEventListener("resize", () => c.resize());
+  } else {
+    chart.resize();
+  }
+  chart.setOption(
+    {
+      backgroundColor: "transparent",
+      textStyle: { color: T.ink2 },
+      grid: { left: 64, right: 16, top: 46, bottom: 56 },
+      tooltip: {
+        trigger: "axis",
+        confine: true, // 手機寬度時提示框不超出圖表
+        axisPointer: { type: "shadow" },
+        backgroundColor: T.bg,
+        borderColor: T.rule,
+        textStyle: { color: T.ink },
+        formatter: (ps: TooltipComponentFormatterCallbackParams) => {
+          const d = days[(ps as CallbackDataParams[])[0].dataIndex];
+          const pct = d.change_pct == null ? "—" : `${fmtSigned(d.change_pct)}%`;
+          return `${d.date}<br>成交金額 <b>${fmt2(d.value)}</b> 億元<br>較日均 ${fmtSigned((d.value / v.avg - 1) * 100, 1)}%<br>大盤 ${pct}`;
+        },
+      },
+      dataZoom: [
+        { type: "inside", start: 0, end: 100 },
+        { type: "slider", start: 0, end: 100, height: 18, bottom: 6 },
+      ],
+      xAxis: {
+        type: "category",
+        data: days.map((d) => d.date.slice(5)),
+        axisLine: { lineStyle: { color: T.ruleStrong } },
+        axisLabel: { color: T.ink3 },
+      },
+      yAxis: {
+        type: "value",
+        name: "億元",
+        nameGap: 20,
+        nameTextStyle: { color: T.ink3 },
+        axisLabel: { color: T.ink3 },
+        splitLine: { lineStyle: { color: T.grid } },
+      },
+      series: [
+        {
+          type: "bar",
+          data: days.map((d) => ({
+            value: d.value,
+            itemStyle: { color: (d.change_pct ?? 0) < 0 ? T.down : T.up },
+          })),
+          markLine: {
+            symbol: "none",
+            silent: true,
+            data: [{ yAxis: v.avg }],
+            lineStyle: { color: T.accent, type: "dashed", width: 2 },
+            label: {
+              position: "insideStartTop",
+              formatter: `日均 ${Math.round(v.avg).toLocaleString()} 億`,
+              color: T.accent,
+              fontWeight: 600,
+              backgroundColor: T.bg,
+              padding: [2, 6],
+              borderRadius: 3,
+            },
+          },
+        },
+      ],
+    },
+    true,
+  );
+}
+
 // 國安基金歷次進出場
 function renderNsf(list: NsfEpisode[] | undefined) {
   const tbody = byId("t-nsf");
@@ -1436,6 +1588,7 @@ window.addEventListener("themechange", () => {
   if (currentType === "margin-monthly") renderMarginMonthlyChart();
   if (currentType === "index-monthly") renderIndexMonthlyChart();
   if (currentType === "leverage-yearly") renderLeverageCharts();
+  if (currentType === "volume-daily") renderVolumeDailyChart();
 });
 
 function renderToday(data: TaiexData) {
@@ -1447,6 +1600,9 @@ function renderToday(data: TaiexData) {
   renderSameLevel(data.same_level);
   renderYtd(data.ytd);
   renderLeveraged(data.leveraged_margin);
+  renderTodayVolume(data.year_volume);
+  renderVolumeTable("top", data.year_volume);
+  renderVolumeTable("bottom", data.year_volume);
   renderNsf(data.nsf);
   byId("today").classList.toggle("ready", ok);
 }
@@ -1500,8 +1656,9 @@ async function fetchData() {
     renderIndexMonthlyTable(data.index_monthly);
     renderLeverageTable(data.leverage_yearly);
     if (currentType === "margin-monthly") renderMarginMonthlyChart();
-  if (currentType === "index-monthly") renderIndexMonthlyChart();
-  if (currentType === "leverage-yearly") renderLeverageCharts();
+    if (currentType === "index-monthly") renderIndexMonthlyChart();
+    if (currentType === "leverage-yearly") renderLeverageCharts();
+    if (currentType === "volume-daily") renderVolumeDailyChart();
     const yearlyKind = currentYearlyKind();
     if (yearlyKind) renderYearlyChart(yearlyKind);
     Object.entries(TABLE_CONFIG).forEach(([id, cfg]) => {
@@ -1519,7 +1676,7 @@ async function fetchData() {
 }
 
 // 不分期間的分頁：隱藏期間與欄位切換列
-const NO_PERIOD_TYPES = new Set(["stats", "index-monthly", "margin-monthly", "foreign-yearly", "trust-yearly", "leverage-yearly", "nsf"]);
+const NO_PERIOD_TYPES = new Set(["stats", "index-monthly", "margin-monthly", "foreign-yearly", "trust-yearly", "leverage-yearly", "nsf", "volume-daily", "volume-rank"]);
 
 function switchPanel() {
   const target = NO_PERIOD_TYPES.has(currentType)
@@ -1535,6 +1692,7 @@ function switchPanel() {
   if (currentType === "margin-monthly") renderMarginMonthlyChart();
   if (currentType === "index-monthly") renderIndexMonthlyChart();
   if (currentType === "leverage-yearly") renderLeverageCharts();
+  if (currentType === "volume-daily") renderVolumeDailyChart();
 }
 
 document.querySelectorAll<HTMLElement>(".type-btn").forEach((btn) => {
@@ -1591,6 +1749,11 @@ const COL_TOGGLES = [
 
 // 匯出 PNG 用：把卡片撐到表格完整寬度（依目前勾選的欄位）
 function fitExportWidth(el: HTMLElement) {
+  // 並排的表格會各自撐滿寬度，量出來的總寬過大；這類卡片直接指定輸出寬度
+  if (el.dataset.exportWidth) {
+    el.style.width = `${el.dataset.exportWidth}px`;
+    return;
+  }
   const tables = el.querySelectorAll("table");
   // 長說明文字會把卡片撐得很寬、表格字變很小；量寬度時先拿掉，讓它依表格寬度換行
   const notes = el.querySelectorAll<HTMLElement>(".leverage-note");
